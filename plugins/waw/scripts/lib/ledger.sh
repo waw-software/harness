@@ -22,7 +22,9 @@
 #
 # Lock: mkdir <ledger_dir>/ledger.lock.d. mkdir is atomic on POSIX, works with bash 3.2 and
 # gives one code path everywhere; lockf and shlock are macOS-only, and flock is absent there.
-# The lock holds a file, owner: the writer's pid, renamed into place so it is never partial.
+# The lock holds a file, owner: the writer's pid, hard-linked into place, so it is never
+# partial and never replaces another's (link(2) fails if the name exists). A writer appends,
+# and later releases, only while owner is its own pid; one that lost its lock spills.
 # A lock is stale when that pid is dead, or when it stays without an owner, the same inode,
 # across LEDGER_OWNERLESS_WAIT (default 1 s). No wall clock: a clock step made live locks
 # look old, and two writers tore a line. The holder releases by renaming the lock away. A
@@ -32,6 +34,8 @@
 # the same name. The reap lock is never removed as stale (that would be the same race): if a
 # writer dies holding it while a dead writer's lock is there, records go to ledger.d/ until
 # both dirs are removed by hand; none is lost.
+# Known limit: a dead owner whose pid a live process reuses keeps its lock, so records spill
+# (none lost) until that process ends; no start-time check, as on Linux it follows the wall clock.
 # A writer that does not get the lock in LEDGER_LOCK_TRIES tries (default 100, 0.05 s apart;
 # tests lower it) writes its record to a file of its own under ledger.d/.
 
@@ -120,12 +124,18 @@ _ledger_stale() {
 
 # _ledger_reap <lock dir>: removes it if it is still stale; true when it did. Only the holder
 # of <lock dir>.reap removes another writer's lock, and it checks again while holding
-# it: an earlier check may be about a lock that was since removed and taken afresh.
+# it: an earlier check may be about a lock that was since removed and taken afresh. It removes
+# owner only if that names a dead pid (checked as in _ledger_stale): one published after an
+# ownerless verdict stays, and rmdir, which fails on a non-empty directory, decides.
 _ledger_reap() {
-  local rc=1
+  local rc=1 o
   mkdir "$1.reap" 2>/dev/null || return 1
   if _ledger_stale "$1"; then
-    rm -f "$1/owner" "$1"/owner.* 2>/dev/null
+    rm -f "$1"/owner.* 2>/dev/null
+    if o=$(_ledger_owner "$1") && ! kill -0 "$o" 2>/dev/null &&
+      [ "$(_ledger_owner "$1")" = "$o" ]; then
+      rm -f "$1/owner" 2>/dev/null
+    fi
     rmdir "$1" 2>/dev/null && rc=0
   fi
   rmdir "$1.reap" 2>/dev/null || true
@@ -156,19 +166,29 @@ ledger_append() {
   me=$(exec sh -c 'echo "$PPID"')
   while [ "$n" -lt "$max" ]; do
     if mkdir "$lock" 2>/dev/null; then
-      # renamed into place: owner appears complete or not at all
+      # linked into place: owner appears complete or not at all, and link(2) never
+      # replaces another writer's
       { printf '%s\n' "$me" >"$lock/owner.$me" &&
-        mv -f "$lock/owner.$me" "$lock/owner"; } 2>/dev/null || true
-      { printf '%s\n' "$line" >>"$dir/ledger.jsonl"; } 2>/dev/null ||
-        _ledger_warn "cannot write $dir/ledger.jsonl, record not written"
-      # renamed away first: the lock is never seen without its owner on the way out
-      if mv "$lock" "$lock.free.$me" 2>/dev/null; then
-        rm -rf "$lock.free.$me"
-      else
-        rm -f "$lock/owner" 2>/dev/null
-        rmdir "$lock" 2>/dev/null || true
+        ln "$lock/owner.$me" "$lock/owner"; } 2>/dev/null || true
+      rm -f "$lock/owner.$me" 2>/dev/null
+      if [ "$(_ledger_owner "$lock")" = "$me" ]; then
+        { printf '%s\n' "$line" >>"$dir/ledger.jsonl"; } 2>/dev/null ||
+          _ledger_warn "cannot write $dir/ledger.jsonl, record not written"
+        if [ "$(_ledger_owner "$lock")" = "$me" ]; then
+          # renamed away first: the lock is never seen without its owner on the way out
+          if mv "$lock" "$lock.free.$me" 2>/dev/null; then
+            rm -rf "$lock.free.$me"
+          else
+            rm -f "$lock/owner" 2>/dev/null
+            rmdir "$lock" 2>/dev/null || true
+          fi
+        fi
+        return 0
       fi
-      return 0
+      # the lock was taken from this writer: a failed try
+      n=$((n + 1))
+      sleep 0.05
+      continue
     fi
     n=$((n + 1))
     # a removed stale lock is retried at once

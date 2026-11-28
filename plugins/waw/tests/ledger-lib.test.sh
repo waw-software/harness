@@ -235,6 +235,68 @@ case_clock_step_ignored() {
   assert_eq "$verdicts" "" "verdicts under a stepped clock"
 }
 
+# Forced: this writer stalls right after its mkdir; its lock is reaped and a successor (this
+# test shell, live) takes it.
+case_stalled_acquirer_loses_lock() {
+  reset_state
+  (
+    mkdir() {
+      if [ "$1" = "$LOCK" ] && [ ! -e "$TEST_ROOT/stalled" ]; then
+        : >"$TEST_ROOT/stalled"
+        command mkdir "$LOCK" && rmdir "$LOCK" && command mkdir "$LOCK" &&
+          printf '%s\n' "$$" >"$LOCK/owner"
+        return 0
+      fi
+      command mkdir "$@"
+    }
+    LEDGER_LOCK_TRIES=2 ledger_append "{\"v\":1,\"kind\":\"test\",\"t\":\"$NOW\",\"id\":10}" \
+      2>"$TEST_ROOT/stalled.err"
+  )
+  [ -e "$TEST_ROOT/stalled" ] || fail "the lock was never taken"
+  assert_eq "$(lines_of "$LEDGER")" 0 "wrote after losing the lock"
+  assert_eq "$(cat "$LOCK/owner" 2>/dev/null)" "$$" "the successor's lock"
+  [ -d "$LOCK" ] || fail "the successor's lock was removed"
+  assert_eq "$(ls "$LOCK"/owner.* 2>/dev/null)" "" "no owner.* left in the lock"
+  set -- "$AGENT_STATE_DIR"/ledger.d/*
+  [ $# -eq 1 ] && [ -f "$1" ] || fail "expected one spill file, got: $*"
+  assert_eq "$(jq -r .id "$1")" 10 "the spilled record"
+}
+
+# The publish step alone: mkdir "succeeds" although the lock already has a successor's owner.
+case_successor_owner_not_overwritten() {
+  reset_state
+  command mkdir "$LOCK"
+  printf '%s\n' "$$" >"$LOCK/owner"
+  (
+    mkdir() {
+      [ "$1" != "$LOCK" ] || return 0
+      command mkdir "$@"
+    }
+    LEDGER_LOCK_TRIES=1 ledger_append "{\"v\":1,\"kind\":\"test\",\"t\":\"$NOW\",\"id\":11}" \
+      2>"$TEST_ROOT/successor.err"
+  )
+  assert_eq "$(cat "$LOCK/owner" 2>/dev/null)" "$$" "the successor's owner"
+  assert_eq "$(lines_of "$LEDGER")" 0 "wrote under a successor's lock"
+  assert_eq "$(ls "$LOCK"/owner.* 2>/dev/null)" "" "no owner.* left in the lock"
+  set -- "$AGENT_STATE_DIR"/ledger.d/*
+  [ $# -eq 1 ] && [ -f "$1" ] || fail "expected one spill file, got: $*"
+  assert_eq "$(jq -r .id "$1")" 11 "the spilled record"
+}
+
+# Forced: the reaper finds an ownerless lock stale, and before it removes anything the
+# stalled writer publishes its owner.
+case_owner_published_after_verdict() {
+  reset_state
+  mkdir "$LOCK"
+  local rc=0
+  (
+    _ledger_stale() { printf '%s\n' "$$" >"$LOCK/owner"; }
+    _ledger_reap "$LOCK"
+  ) || rc=$?
+  assert_eq "$rc" 1 "reaped a lock whose owner was just published"
+  assert_eq "$(cat "$LOCK/owner" 2>/dev/null)" "$$" "the published owner"
+}
+
 case_home_chain() {
   assert_eq "$(unset AGENT_STATE_DIR WAW_HOME; CLAUDE_CONFIG_DIR=$TEST_ROOT/cc ledger_file)" \
     "$TEST_ROOT/cc/waw/state/ledger.jsonl" "from CLAUDE_CONFIG_DIR"
@@ -283,7 +345,10 @@ case_dead_owner_reaped
 case_ownerless_fresh_lock_reaped
 case_owner_appears_during_wait
 case_clock_step_ignored
+case_stalled_acquirer_loses_lock
+case_successor_owner_not_overwritten
+case_owner_published_after_verdict
 case_home_chain
 case_price_any
 case_project
-printf 'ledger-lib.test.sh: all fifteen cases passed\n'
+printf 'ledger-lib.test.sh: all eighteen cases passed\n'
