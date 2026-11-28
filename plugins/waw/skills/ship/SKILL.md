@@ -96,12 +96,13 @@ One task is one branch in one worktree, shared by all its workers.
    (`plan`: acceptance criteria and slices with owned files, interfaces, tests first,
    steps). Ask it for the project's `AGENTS.md` / `CLAUDE.md` rules that bear on the task,
    and for what in the code the change builds on (earlier pull requests, shared modules) can
-   make an acceptance criterion false, each with `file:line` and whether this task fixes it.
-   In a risky zone (step 6) also the threats: for each input from outside, secret or
-   permission the change touches or builds on, how it can be abused (a hostile server or
-   client, an oversized or malformed input, a race, a timeout) and what the plan does about it.
-3. **Check it.** Open the `file:line` of each finding the plan rests on. A claim that does
-   not hold: resume the investigator with the correction.
+   make an acceptance criterion false, each in `risks` with `file:line` and whether this task
+   fixes it. In a risky zone (step 6) also the threats, in `risks`: for each input from
+   outside, secret or permission the change touches or builds on, how it can be abused (a
+   hostile server or client, an oversized or malformed input, a race, a timeout) and what
+   the plan does about it.
+3. **Check it.** Open the `file:line` of each finding the plan rests on and of each risk to
+   a criterion. A claim that does not hold: resume the investigator with the correction.
 
 ## 3. Ask, once
 
@@ -197,12 +198,16 @@ Start the tester and the review at the same time; they only read the code.
    it) with the finding, where, and the fix; commit after checking. Fix only real bugs; a
    test-quality nit is declined unless cheap, and then batched into one brief. Not real:
    decline it with a one-line reason. A real finding that makes one of this task's
-   acceptance criteria false, or defeats what a slice adds, is fixed in this task, also when
-   the code lies in a file of an earlier pull request: it is part of making the criterion
-   true. Only a finding outside this task's criteria becomes a new item (a checklist item or
-   an issue), named in the report. Then run the tester again for the affected criteria
-   and the full check. **One review round per task**: review again only when the first
-   round found a blocker. What is still open goes into the report as it is.
+   acceptance criteria false is fixed in this task, also when the code lies in a file of an
+   earlier pull request: it is part of making the criterion true. A file outside the
+   approved slices makes it a fix slice of its own (the brief names it as owned; a guarded
+   file goes through APPROVAL). Ask the developer first (`rules/decisions.md`; under
+   `/auto-pilot` the decider), with the fix as the recommendation, when the fix changes what
+   the product does beyond that criterion, is larger than a slice (~300 lines), or lies in a
+   pull request that is not merged yet. Only a finding outside this task's criteria becomes
+   a new item (a checklist item or an issue), named in the report. Then run the tester again
+   for the affected criteria and the full check. **One review round per task**: review again
+   only when the first round found a blocker. What is still open goes into the report as it is.
 4. **Proof is complete** only when every criterion is proven by an e2e spec that asserts it
    or by the tester on the running product (size S: the tester's command,
    its output in `<dir>/evidence/`), with evidence you opened. Never count a

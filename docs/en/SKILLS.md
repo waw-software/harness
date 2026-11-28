@@ -152,12 +152,12 @@ its time and cost.
 3. **Ask, once.** One round of questions, only those that are yours. Nothing open: no
    questions.
 4. **Plan.** For L, a `reviewer` worker reviews the plan first (in a risky zone also for
-   security, so such questions reach you with the plan, not after the pull request). You see half a page: the
-   size, what it will do, what it will not do, the proof for each acceptance criterion, the
-   slices, the guarded files it will change, what it decided itself, and the risk (in a
-   risky zone). It waits for your "ok" or corrections. Work too big for one readable pull
-   request is split into parts written as a checklist in one issue; `/ship #N` takes the
-   next unchecked part.
+   security, so such questions reach you with the plan, not after the pull request). You
+   see half a page: the size, what it will do, what it will not do, the proof for each
+   acceptance criterion, the slices, the guarded files it will change, what it decided
+   itself, and the risk (in a risky zone). It waits for your "ok" or corrections. Work too
+   big for one readable pull request is split into parts written as a checklist in one
+   issue; `/ship #N` takes the next unchecked part.
 5. **Build.** It writes `.ship/<slug>/task.md`. `developer` workers build the slices, up to
    five in parallel when they share no file, tests first. The commander checks each diff,
    sends wrong work back to the same worker, and commits each slice.
@@ -167,7 +167,10 @@ its time and cost.
    output in `.ship/<slug>/review.md`; in a risky zone also a security review). The commander
    checks every finding and every bug against the code; real ones are fixed, the rest are
    declined with a reason. A finding that breaks a criterion of this task is fixed here,
-   even in code of an earlier pull request; only findings outside it become new items. Documents the change made false are corrected.
+   even in code of an earlier pull request; you are asked first when that fix changes more
+   than the criterion, is larger than a slice, or lies in a pull request not merged yet.
+   Only findings outside the task's criteria become new items. Documents the change made
+   false are corrected.
 7. **Deliver.** It writes the report to `.ship/<slug>/mr.md`, pushes the branch and opens the
    pull request (GitHub) or merge request (GitLab) with `deliver.sh mr`. It watches CI to the
    end. A red job goes to a developer worker (two rounds at most). Comments of an AI reviewer
