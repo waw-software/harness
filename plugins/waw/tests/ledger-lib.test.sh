@@ -200,9 +200,10 @@ case_owner_appears_during_wait() {
     printf '%s\n' "$$" >"$LOCK/owner.tmp"
     mv "$LOCK/owner.tmp" "$LOCK/owner"
   ) &
+  local w=$!
   LEDGER_OWNERLESS_WAIT=0.5 LEDGER_LOCK_TRIES=2 \
     ledger_append "{\"v\":1,\"kind\":\"test\",\"t\":\"$NOW\",\"id\":9}" 2>"$TEST_ROOT/appears.err"
-  wait
+  wait "$w"
   assert_eq "$(lines_of "$LEDGER")" 0 "wrote while a new writer held the lock"
   assert_eq "$(cat "$LOCK/owner" 2>/dev/null)" "$$" "the new writer's lock"
   set -- "$AGENT_STATE_DIR"/ledger.d/*
@@ -227,8 +228,11 @@ case_clock_step_ignored() {
       sleep 0.05
       printf '%s\n' "$p" >"$LOCK/owner"
     ) >/dev/null &
+    w=$!
     ! LEDGER_OWNERLESS_WAIT=0.2 _ledger_stale "$LOCK" || echo "owner appeared: stale"
-    wait
+    # its own child by pid: a bare wait in this subshell spins forever on bash 5.3, which
+    # also tries the inherited sleep job of the parent shell
+    wait "$w"
   )
   kill "$p"
   wait "$p" 2>/dev/null || true
