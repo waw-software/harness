@@ -185,7 +185,11 @@ ledger_append() {
         fi
         return 0
       fi
-      # the lock was taken from this writer: a failed try
+      # the lock was taken from this writer, or its owner could not be published: a failed
+      # try. An empty lock left here would cost every waiter the ownerless wait; rmdir
+      # removes only an empty one, and a writer that loses its empty lock this way fails
+      # its own owner check and retries
+      rmdir "$lock" 2>/dev/null || true
       n=$((n + 1))
       sleep 0.05
       continue
