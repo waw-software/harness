@@ -11,6 +11,9 @@
 #       project's own list in .claude/hooks/protect/git.mjs, and the remote's protected
 #       branches from the GitLab/GitHub API), and any force: a push the remote rejects as
 #       non-fast-forward fails; never retried with force.
+#       One exception: DELIVER_PUSH_DEFAULT_REPOS="host/owner/repo ..." in <waw home>/config
+#       (lower-case keys, from remote.origin.url) lets this plain push, and no other command,
+#       push the default branch of a listed repository; check says so.
 #   deliver.sh push --force-with-lease
 #       The one force form: move origin/<branch> to the current HEAD with a lease pinned to
 #       the last-fetched origin/<branch> SHA, for a rebased task branch. Only the current,
@@ -33,6 +36,9 @@
 # Run it from the task's worktree. Exit: 0 done, 2 usage, 3 refused (protected, detached,
 # no remote), 1 git or glab/gh failed (their output is shown). Portable to macOS bash 3.2.
 set -euo pipefail
+
+# shellcheck source=lib/ledger.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/ledger.sh" # waw_home
 
 die() {
   printf 'deliver.sh: %s\n' "$2" >&2
@@ -90,6 +96,46 @@ check_branch() {
   done < <(protected_patterns | sort -u)
 }
 
+# repo_key <url>: host/owner/repo in lower case, or nothing (a local path, another scheme).
+repo_key() {
+  local u=${1%/} host path
+  u=${u%.git}
+  u=${u%/}
+  case $u in
+    ssh://*/* | https://*/*)
+      u=${u#*://}
+      host=${u%%/*}
+      host=${host##*@}
+      path=${u#*/}
+      case $1 in ssh://*) host=${host%%:*} ;; esac
+      ;;
+    *://*) return 0 ;;
+    *)
+      # scp form [user@]host:path; a slash before the first colon makes it a local path.
+      case ${u%%:*} in "$u" | */*) return 0 ;; esac
+      host=${u%%:*}
+      host=${host##*@}
+      path=${u#*:}
+      path=${path#/}
+      ;;
+  esac
+  [ -n "$host" ] && [ -n "$path" ] || return 0
+  printf '%s/%s' "$host" "$path" | tr '[:upper:]' '[:lower:]'
+}
+
+# default_allowed: the current branch is the default branch of a repository the developer listed
+# in DELIVER_PUSH_DEFAULT_REPOS (the waw home config, parsed and never sourced). Sets $key.
+default_allowed() {
+  local cfg list
+  cfg=$(waw_home)/config
+  [ -f "$cfg" ] || return 1
+  list=$(sed -n 's/^[[:space:]]*DELIVER_PUSH_DEFAULT_REPOS="\([^"]*\)"[[:space:]]*$/\1/p' "$cfg" | tail -n 1)
+  key=$(repo_key "$(git config --get remote.origin.url || true)")
+  [ -n "$key" ] || return 1
+  case " $list " in *" $key "*) ;; *) return 1 ;; esac
+  [ "$branch" = "$(default_branch)" ]
+}
+
 # Every push and commit runs with Git hooks and fsmonitor off: they are code the project (or
 # a worker that changed it) controls, and this script runs on the host with the developer's rights.
 git_nohooks() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
@@ -113,11 +159,15 @@ lfs_upload() {
   git_nohooks lfs push origin "$branch" || die 1 "git lfs push failed"
 }
 
+push_upstream() { # push_upstream [<note>]: the plain push, after the caller's branch check
+  lfs_upload
+  echo "deliver: git push -u origin $branch${1:-}"
+  git_nohooks push -u origin "$branch" || die 1 "push failed (a rejected non-fast-forward push is never forced: fetch, rebase or merge first, or ask the developer)"
+}
+
 do_push() {
   check_branch
-  lfs_upload
-  echo "deliver: git push -u origin $branch"
-  git_nohooks push -u origin "$branch" || die 1 "push failed (a rejected non-fast-forward push is never forced: fetch, rebase or merge first, or ask the developer)"
+  push_upstream
 }
 
 do_push_lease() {
@@ -142,15 +192,23 @@ case $cmd in
     [ $# -eq 0 ] || usage
     echo "branch: $branch  forge: $forge  default: $(default_branch)"
     echo "protected: $(protected_patterns | sort -u | tr '\n' ' ')"
-    check_branch
-    echo "deliver: $branch may be pushed"
+    if default_allowed; then
+      echo "deliver: $branch may be pushed (default branch allowed by DELIVER_PUSH_DEFAULT_REPOS)"
+    else
+      check_branch
+      echo "deliver: $branch may be pushed"
+    fi
     ;;
   push)
     if [ $# -ge 1 ] && [ "$1" = "--force-with-lease" ]; then
       [ $# -eq 1 ] || usage
       do_push_lease
     elif [ $# -eq 0 ]; then
-      do_push
+      if default_allowed; then
+        push_upstream " (default branch: allowed for $key by DELIVER_PUSH_DEFAULT_REPOS)"
+      else
+        do_push
+      fi
     else
       usage
     fi

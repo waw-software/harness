@@ -15,6 +15,9 @@ them up: do not change remote URLs, do not switch between SSH and HTTPS, do not 
   the current task branch after a rebase, with a lease pinned to the last fetch. Do not call
   `git push`, `gh pr create` or `glab mr create` directly for this: they prompt. A refusal
   from deliver.sh is final: tell the developer, never look for another way.
+- A repository listed in `DELIVER_PUSH_DEFAULT_REPOS` (waw config): the developer allowed the
+  commander to push its default branch after every merged iteration, with `deliver.sh push`
+  from a checkout of the default branch; never forced; a rejected push is final as always.
 - The lease rule. Push with the lease alone only for your own task branch: one this task
   created and only you push to. Get the developer's approval first (`AskUserQuestion`, naming
   the branch and the pull/merge requests) for a branch someone else works on (commits on

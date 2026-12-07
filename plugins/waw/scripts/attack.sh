@@ -151,6 +151,7 @@ parse_config() {
       *" $key "*) eval "CFG_$key=\$val" ;;
       *)
         case $key in
+          DELIVER_*) ;; # deliver.sh's keys
           AGENT_*) printf 'attack.sh: config line %s: unknown key %s ignored\n' "$n" "$key" >&2 ;;
           *_DECIDE_MODEL | *_MODEL) MODEL_KEYS="${MODEL_KEYS}${key}"$'\t'"${val}"$'\n' ;;
           *) printf 'attack.sh: config line %s: unknown key %s ignored\n' "$n" "$key" >&2 ;;

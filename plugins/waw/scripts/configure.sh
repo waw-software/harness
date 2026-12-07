@@ -447,6 +447,12 @@ apply() {
     done
     t=$(jq -r '.review.effort // ""' "$choices")
     [ -z "$t" ] || printf 'EFFORT="%s"\n' "$t"
+    # Set by the developer by hand, not by the choices: carried over from the old config.
+    v=$(cfg_get "$f" DELIVER_PUSH_DEFAULT_REPOS)
+    if [ -n "$v" ]; then
+      printf '\n# deliver.sh: repositories whose default branch the commander may push (plain push, never forced).\n'
+      printf 'DELIVER_PUSH_DEFAULT_REPOS="%s"\n' "$v"
+    fi
   } >"$tmp"
   mv -f "$tmp" "$f"
   echo "config: $f"

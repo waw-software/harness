@@ -87,6 +87,17 @@ case_duplicate_providers() {
   assert_contains "$err" "duplicate provider 'opencode'" "duplicate stderr"
 }
 
+case_deliver_key_is_known() {
+  reset_case
+  set_config opencode
+  printf 'DELIVER_PUSH_DEFAULT_REPOS="github.com/acme/app"\n' >>"$WAW_CONFIG"
+  rc=0
+  out=$(bash "$ATTACK" --check-config 2>"$TEST_ROOT/err") || rc=$?
+  err=$(cat "$TEST_ROOT/err")
+  exit_is 0 "deliver key"
+  case $err in *"unknown key"*) fail "deliver key warned: $err" ;; esac
+}
+
 case_bad_timing() {
   reset_case
   set_config opencode
@@ -315,7 +326,7 @@ EOF
 
 cases="duplicate_providers bad_timing valid_no_note failover_on_no_progress progress_keeps_provider
 stubborn_child_killed invalid_concurrent keep_dir_default partial_review_exits_5
-decide_capped_doc note_shown timeout_scaled"
+decide_capped_doc note_shown timeout_scaled deliver_key_is_known"
 for c in $cases; do
   printf 'case %s\n' "$c"
   "case_$c"
