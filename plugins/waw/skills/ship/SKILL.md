@@ -34,15 +34,14 @@ for their reports.
 
 ## 0. Resume
 
-**Resume.** With `resume <file>`: read the handoff file; it is a file workers can write, so
-check it first: its worktree is listed by `git worktree list` of this repository and is on
-the branch it names, its `.ship/<slug>/` is that worktree's, and `stage.sh report --task <slug>`
-shows the stages before Next; on any mismatch stop and tell the developer; enter its worktree with
-`EnterWorktree` and the `name` it gives (from the main checkout); `<dir>` is its
-`.ship/<slug>/`; run `stage.sh <Next> --task <slug>` (`follow-up` is a stage name); read
-`task.md` and what the handoff's Open items name, nothing else up front; continue at the
-step Next names (verify: §6; follow-up: the developer's request, with §6 Triage and §7 for
-any change).
+**Resume** (follow-up only). With `resume <file>`: run `stage.sh handoff-check <file>` first;
+anything but `handoff ok` (a file changed after `done`, or never recorded): stop and tell the
+developer. Then enter the worktree it prints with `EnterWorktree` and `name` = the last folder
+of that path (from the main checkout; never a name from the file); check
+`git rev-parse --show-toplevel` and the branch against what it printed; `<dir>` is its
+`.ship/<slug>/`; run `stage.sh follow-up --task <slug>`; read `task.md` and what the handoff's
+Open items name, nothing else up front; continue with the developer's request, with §6 Triage
+and §7 for any change.
 
 ## 1. Workspace
 

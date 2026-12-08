@@ -152,6 +152,19 @@ $OUT"
   has 'next: read the diff: git diff HEAD -- src/b.sh'
 }
 
+case_check_no_commits() {
+  fixture
+  rm -rf "$WT/.git" "$WT/src/new.sh"
+  git -C "$WT" init -q
+  git -C "$WT" add src/b.sh
+  check
+  local empty
+  empty=$(git -C "$WT" hash-object -t tree /dev/null)
+  printf '%s\n' "$OUT" | grep -q 'src/b.sh *|' || fail "no diff --stat line of src/b.sh:
+$OUT"
+  has "next: read the diff: git diff $empty -- src/b.sh"
+}
+
 case_check_only_new_files() {
   fixture
   git -C "$WT" checkout -q -- src/b.sh
@@ -256,6 +269,7 @@ case_check_scope
 case_check_rename_and_links
 case_check_diffstat
 case_check_staged_only
+case_check_no_commits
 case_check_only_new_files
 case_check_no_brief
 case_check_glob

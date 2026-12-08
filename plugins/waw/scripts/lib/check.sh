@@ -181,10 +181,11 @@ listed '  missing  ' "${missing%$'\n'}"
 
 # --- what to read
 
+# the base of the summary and of the suggested diff: the empty tree before the first commit
+base=HEAD
+g rev-parse -q --verify HEAD >/dev/null || base=$(g hash-object -t tree /dev/null)
 echo 'diff --stat (owned):'
 if [ ${#tracked[@]} -gt 0 ]; then
-  base=HEAD
-  g rev-parse -q --verify HEAD >/dev/null || base=$(g hash-object -t tree /dev/null)
   # the last line is git's summary: kept when the file lines are cut
   g diff --no-ext-diff --no-textconv --stat=160 "$base" -- "${tracked[@]}" |
     awk 'NR > 1 { if (NR <= 21) print last; } { last = $0 } END { if (NR > 21) printf "  ... %d more\n", NR - 21; if (NR) print last }'
@@ -212,9 +213,9 @@ quoted() {
   printf '%s' "${out# }"
 }
 if [ ${#tracked[@]} -gt 0 ] && [ ${#new[@]} -gt 0 ]; then
-  printf 'next: read the diff: git diff HEAD -- %s; and the new files: %s\n' "$(quoted "${tracked[@]}")" "$(quoted "${new[@]}")"
+  printf 'next: read the diff: git diff %s -- %s; and the new files: %s\n' "$base" "$(quoted "${tracked[@]}")" "$(quoted "${new[@]}")"
 elif [ ${#tracked[@]} -gt 0 ]; then
-  printf 'next: read the diff: git diff HEAD -- %s\n' "$(quoted "${tracked[@]}")"
+  printf 'next: read the diff: git diff %s -- %s\n' "$base" "$(quoted "${tracked[@]}")"
 elif [ ${#new[@]} -gt 0 ]; then
   printf 'next: read the new files: %s\n' "$(quoted "${new[@]}")"
 else

@@ -40,7 +40,7 @@ case_ship_check() {
 
 case_ship_resume() {
   local section handoff done_mark
-  has "$SKILL" 'resume <' 'git worktree list' 'on any mismatch stop'
+  has "$SKILL" 'resume <' 'stage.sh handoff-check' 'never a name from the file'
   section=$(awk '/^## 7\. / {f = 1; print; next} /^## / {f = 0} f' "$SKILL")
   handoff=$(printf '%s\n' "$section" | grep -nF -- 'handoff.md' | head -n 1 | cut -d: -f1)
   done_mark=$(printf '%s\n' "$section" | grep -nF -- 'stage.sh done --task <slug>' |
