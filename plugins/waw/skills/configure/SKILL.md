@@ -32,8 +32,8 @@ usually replaces the one above (GPT 6.2 Sol for GPT 6.1 Sol when it is available
 
 ## How models run (what a route can do)
 
-- **Workers** (investigator, developer, reviewer, tester) are Claude Code sessions, or Codex
-  sessions. They run on a *worker route*: `codex` (GPT on the ChatGPT subscription, a Codex
+- **Workers** (investigator, developer, reviewer, tester, and the optional verifier) are
+  Claude Code sessions, or Codex sessions. They run on a *worker route*: `codex` (GPT on the ChatGPT subscription, a Codex
   session with the same guards, sandbox and report schema; the route needs its own Codex login
   once), `anthropic` (Claude models on the developer's own account; the route needs its own
   login once), `opencode-go` (the OpenCode Go subscription through its
@@ -98,11 +98,13 @@ role in its description and what it costs:
 
 1. **As in your setup** (Recommended): GPT (the newest Sol) for investigator, plan reviewer,
    tester, code review and decisions, all on the ChatGPT subscription when codex is logged
-   in (workers on route `codex`); Claude Sonnet for the developer.
-2. **Cheaper developer**: the same, with GLM 5.3 Flash (the original setup's earlier
-   developer) or DeepSeek Flash as the developer, on OpenCode Go when it is there.
-3. **Claude only**: Sonnet workers, review by Opus. No second model family, so weaker
-   review, but no other account is needed.
+   in (workers on route `codex`); Claude Sonnet for the developer; `claude-opus-5-5` on
+   `anthropic` for the verifier when that route is logged in, else the investigator's model.
+2. **Cheaper developer**: the same (the verifier too), with GLM 5.3 Flash (the original
+   setup's earlier developer) or DeepSeek Flash as the developer, on OpenCode Go when it is
+   there.
+3. **Claude only**: Sonnet workers, review by Opus, `claude-opus-5-5` on `anthropic` for the
+   verifier. No second model family, so weaker review, but no other account is needed.
 
 "Other" lets the developer name models per role in their own words. Then map their words
 to exact ids with `configure.sh models` and confirm the mapping in one line.
@@ -215,7 +217,8 @@ plugin loaded.
                       "fallback_route": "anthropic", "fallback_model": "claude-opus-5-5" },
     "developer":    { "model": "claude-sonnet-5-5", "route": "anthropic" },
     "reviewer":     { "model": "gpt-6.2-sol", "route": "codex" },
-    "tester":       { "model": "openai/gpt-6.2-sol", "route": "openrouter" }
+    "tester":       { "model": "openai/gpt-6.2-sol", "route": "openrouter" },
+    "verifier":     { "model": "claude-opus-5-5", "route": "anthropic" }
   },
   "review": {
     "providers": [
@@ -238,6 +241,7 @@ plugin loaded.
   workers on Codex by its name); no key, no url.
 - `workers.<role>`: `effort` (Codex: minimal, low, medium, high, xhigh; default high),
   `fallback_route` and `fallback_model` (a Claude Code route for projects Codex cannot follow).
+  `verifier` is optional; without it the verifier runs on the investigator's model and route.
 - `review.providers`: tried in this order. A provider is `codex`, `opencode`, `claude`,
   `gateway` (with `url`, an OpenAI-compatible base without `/chat/completions`, and `keychain`)
   or a route name. `model` (codex: empty = its default), `decide_model` (optional: for
