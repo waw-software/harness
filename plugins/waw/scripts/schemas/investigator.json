@@ -67,9 +67,9 @@
             "properties": {
               "id": { "type": "string" },
               "goal": { "type": "string" },
-              "owned_files": { "type": "array", "items": { "type": "string" }, "description": "every file this slice creates or changes; no file appears in two slices" },
+              "owned_files": { "type": "array", "items": { "type": "string" }, "description": "every file this slice creates or changes, including the tests and shared components that import a changed module and must change with it; no file appears in two slices" },
               "depends_on": { "type": "array", "items": { "type": "string" } },
-              "interfaces": { "type": "string", "description": "signatures, types or contracts other slices rely on" },
+              "interfaces": { "type": "string", "description": "signatures, types or contracts other slices rely on; each with the file:line of the existing code it builds on, or 'new'" },
               "tests_first": { "type": "array", "items": { "type": "string" } },
               "steps": { "type": "array", "items": { "type": "string" } },
               "estimated_lines": { "type": "integer" }

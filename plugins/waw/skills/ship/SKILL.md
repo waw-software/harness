@@ -118,8 +118,10 @@ nothing. Decide the rest yourself and keep one line per decision. Run
 1. When the answers change the draft, resume the investigator with them (`inv-1-plan`) for
    the final plan.
 2. Check the slices yourself: no file in two slices; shared files owned by one slice; each
-   slice at most ~300 changed lines; interfaces given where slices meet; every acceptance
-   criterion has a proof. Size L (more than two slices or a risky zone): also run a reviewer
+   slice owns the tests and shared components that import its changed modules and must
+   change (or a first shared slice does); each slice at most ~300 changed lines; interfaces
+   given where slices meet, each with the `file:line` it builds on (open each one); every
+   acceptance criterion has a proof. Size L (more than two slices or a risky zone): also run a reviewer
    on the plan (`plan-review-1`, brief: the task, the plan file, "review this plan"). In a
    risky zone its brief also asks for a security review of the plan, with the investigator's
    threats: what an attacker or a hostile input can still do to the code the plan changes

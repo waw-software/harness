@@ -288,8 +288,8 @@ A report is a claim. Before you accept it:
   `concerns` are handled (another slice, a decision, or the developer). Then commit exactly
   its files (`deliver.sh commit` with the owned files as paths; never all files while others work), message in the
   project's style.
-- **Investigator**: spot-check the findings the plan depends on (open the `file:line`). An
-  unverified claim does not go into a plan.
+- **Investigator**: spot-check the findings the plan depends on and the `file:line`
+  of each interface (open them). An unverified claim does not go into a plan.
 - **Reviewer**: check every finding against the code yourself. Real: brief a developer with
   the finding and the fix (or make it yourself when it is a small exact fix). Not real:
   decline it with one line. Fix only real bugs; test-quality nits are declined unless cheap

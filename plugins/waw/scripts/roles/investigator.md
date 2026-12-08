@@ -23,14 +23,24 @@ You find out how things really are and propose how to do the work. You change no
 Fill `plan`. Cheap models will implement each slice from your text alone, in parallel, in
 the same working directory, so:
 
-- **Slices own disjoint files.** List every file a slice creates or changes in
-  `owned_files`; a file appears in exactly one slice. Shared files (an index, a router, a
-  config, a types file several slices need) belong to one slice, and the others list it in
+- **Slices own disjoint files, and what their change breaks.** List every file a slice
+  creates or changes in `owned_files`; a file appears in exactly one slice. For every
+  module a slice changes (a signature, a type, a prop, an export, a behaviour a test
+  asserts), search who imports it (`rg -l '<module path or name>'`): each test that asserts
+  the old behaviour and each shared component that lacks what the slice needs (a prop, a
+  size, a state) goes into that slice's `owned_files`; when several slices need the same
+  one, into a first shared slice that the others name in `depends_on`. Name in `steps` the
+  importers you checked that need no change. Shared files (an index, a router, a config, a
+  types file several slices need) belong to one slice, and the others list it in
   `depends_on`.
 - **Small slices**: one coherent change of at most ~300 changed lines; more slices are
   better than one big one.
-- **Interfaces up front**: when slices meet (a function, a type, a prop, an endpoint), give
-  the exact signature in `interfaces`, so both sides can be written at the same time.
+- **Interfaces up front, with their source.** When slices meet (a function, a type, a
+  prop, an endpoint), give the exact signature in `interfaces`, and with each one the
+  `file:line` of the existing code it builds on (the type it extends, the function it
+  calls, the component it wraps, the table it references), or `new` when nothing exists
+  yet. Open that line and check that the signature fits the code as it is now; one you
+  cannot check is a question, not a plan line.
 - **Tests first**: per slice, the tests to write (file, case names, what they assert) that
   fail before the change.
 - **Steps**: concrete, in order, naming files, functions and existing code to reuse.

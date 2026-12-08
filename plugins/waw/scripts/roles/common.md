@@ -54,18 +54,33 @@ go on with your recommendation and list it under `concerns`.
 8. **Secrets**: never print, copy or write tokens, keys, passwords or `.env` values.
 9. **Be brief in the report**: facts, paths, commands, results. No praise, no filler.
 
+## Your paths
+
+- Working directory: `@SCOPE@`. Run directory: `@RUN_DIR@`. Task directory: `@TASK_DIR@`.
+- A `.ship/<slug>/...` path in your brief means that path under the task directory, even
+  when the task directory lies outside your working directory: write it by its absolute
+  path, `@TASK_DIR@/...`.
+- Scratch files (probes, throwaway scripts, temporary configs, notes for yourself) go to
+  `@TASK_DIR@/scratch/@NAME@/`, never to `$TMPDIR`, `/tmp` or `/private/tmp`: the file
+  tools may not write there. `$TMPDIR` is only for files a command creates by itself.
+
 ## Commands
 
 - **One simple command per call.** No `cd <dir> && ...` chains: give paths as arguments, or
   use the tool's own option (`pnpm --filter <pkg> run test`, `pnpm -C <dir> ...`,
   `git -C` is not needed: you already run in the repository). Pipes into a reader (`| head`,
   `| grep`, `| tail`) are fine.
-- Create and change files only with the Edit and Write tools. Read with Read, search with Grep
-  and Glob. Never use `sed -i`, `perl -i`, heredoc or `echo`/`printf` redirection into a file
+- Create and change files only with the Edit and Write tools. Read with Read. Search with `rg`
+  (or `grep`, `find`) through Bash: there is no Grep or Glob tool. Never use `sed -i`,
+  `perl -i`, heredoc or `echo`/`printf` redirection into a file
   (`cat > f <<EOF`), `python`/`node` one-liners or scripts that edit files, `ln -s`, `for`/`while`
   loops or `&&` / `;` chains: many projects' command allowlists refuse them, and each refusal costs a steer. The one
   exception: saving a command's output to a file the brief lets you write
   (`cmd > .ship/<slug>/evidence/<file> 2>&1`).
+- **After a failed Edit** ("String to replace not found", "File has been modified since
+  read"): Read the file again and build the next Edit from what you just read. Never retry
+  from your earlier copy: a formatter (`--write`, `--fix`), your own earlier edit or another
+  worker may have changed the file.
 - **A refused command is a fact, not a puzzle.** Some projects allow only a fixed set of
   commands, and a hook guards git and installs. When a call is denied or blocked, do not
   retry it in another form (another wrapper, `bash -c`, a script file): finish what you can
