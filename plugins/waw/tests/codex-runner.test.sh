@@ -13,7 +13,7 @@ mkdir -p "$CX"
 printf '{"tokens":"fake"}\n' >"$CX/auth.json"
 mkdir -p "$HOME/.agents/skills/mine"
 printf -- '---\nname: mine\ndescription: the developer'"'"'s own\n---\n' >"$HOME/.agents/skills/mine/SKILL.md"
-{ cat "$WAW_CONFIG"; echo 'AGENT_DEVELOPER_ROUTE="codex"'; echo 'AGENT_TESTER_ROUTE="codex"'; } >"$TEST_ROOT/config.codex"
+{ cat "$WAW_CONFIG"; echo 'AGENT_DEVELOPER_ROUTE="codex"'; echo 'AGENT_TESTER_ROUTE="codex"'; echo 'AGENT_VERIFIER_ROUTE="codex"'; } >"$TEST_ROOT/config.codex"
 export WAW_CONFIG=$TEST_ROOT/config.codex
 # The worker starts from an empty environment: the fake codex reads these names from ours.
 export AGENT_WORKER_ENV="TEST_ROOT FAKE_CODEX_MODE"
@@ -85,6 +85,8 @@ sleep 1
 bash "$AGENT" stop dev-c >/dev/null
 rc=0; wait "$p" || rc=$?
 assert_eq "$rc" 6 "stopped exit"
+assert_eq "$(jq -r 'select(.kind == "run" and .name == "dev-c") | "\(.cost_basis) \(.cost_incomplete)"' \
+  "$AGENT_STATE_DIR/ledger.jsonl")" "sub false" "a stopped subscription run is not cost-incomplete"
 
 # 5. not logged in
 mv "$CX/auth.json" "$CX/auth.json.off"
@@ -160,4 +162,13 @@ for p in "~/.gnupg" "~/.kube" "~/.zsh_history" "~/Library/Application Support/Go
   "~/Library/Application Support/Code/User/globalStorage" "$TEST_ROOT/sibling checkout"; do
   assert_contains "$args" "\"$p\" = \"deny\"" "codex deny: $p"
 done
+assert_contains "$args" '":workspace_roots" = { "." = "write"' "a developer writes its worktree"
 rm -f "$HOME/.claude/waw/read-deny"
+
+# 10. a verifier's shell reads its worktree and writes only the run and task dirs
+: >"$ARGS"
+bash "$AGENT" run --role verifier --brief "$TEST_ROOT/brief.md" --out "$OUT" --cwd "$WT" --name ver-a --quiet >/dev/null 2>&1 || true
+args=$(cat "$ARGS")
+assert_contains "$args" '":workspace_roots" = { "." = "read"' "the verifier's worktree is read-only"
+assert_contains "$args" "\"$OUT\" = \"write\"" "the verifier's run dir is writable"
+assert_contains "$args" "\"$WT/.ship/t\" = \"write\"" "the verifier's task dir is writable"

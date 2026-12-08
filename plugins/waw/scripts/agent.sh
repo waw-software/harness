@@ -424,7 +424,8 @@ registry_hosts() {
 #   permissions  Read denied on SECRET_PATHS;
 #   sandbox      Claude Code's OS sandbox (Seatbelt on macOS) around every Bash command and
 #                its children: writes only in <dir>, <run dir>, its task dir (task_dir_of), the
-#                per-user temp dir and the tool caches; reads none of SECRET_PATHS; no network host (an install worker:
+#                per-user temp dir and the tool caches (a verifier: not in <dir>, see denyWrite
+#                below); reads none of SECRET_PATHS; no network host (an install worker:
 #                its package registries, and the pnpm 12 store operation lock, which pnpm
 #                keeps in /tmp/pnpm-store-operation-locks-<uid>), localhost allowed (tests start servers); no
 #                unsandboxed retry, and no worker without the sandbox. Watchman gets a private
@@ -448,7 +449,28 @@ worker_settings() {
     hosts=(registry.npmjs.org)
     while IFS= read -r p; do [ -z "$p" ] || hosts+=("$p"); done < <(registry_hosts "$wdir")
   fi
-  jq -nc --arg g "$guard" --arg pg "$push_guard" --arg d "$wdir" --arg o "$wout" \
+  # The verifier does not write its worktree. Leaving <dir> out of allowWrite is not enough:
+  # Claude Code's sandbox lets a command write its cwd. A deny wins over an allow, so with the
+  # run dir inside <dir> every top-level entry but the one holding it is denied (listed now: a
+  # new top-level file stays creatable); with the run dir outside, <dir> itself.
+  local deny=() keep e
+  if [ "$role" = verifier ]; then
+    case $wout/ in
+      "$wdir"/*)
+        keep=${wout#"$wdir"}
+        keep=${keep#/}
+        keep=${keep%%/*}
+        for e in "$wdir"/* "$wdir"/.[!.]* "$wdir"/..?*; do
+          if [ ! -e "$e" ] && [ ! -L "$e" ]; then continue; fi
+          [ "${e##*/}" = "$keep" ] || deny+=("$e")
+        done
+        ;;
+      *) deny=("$wdir") ;;
+    esac
+  fi
+  local denyw
+  denyw=$(jq -nc '$ARGS.positional' --args ${deny[@]+"${deny[@]}"})
+  jq -nc --arg g "$guard" --arg pg "$push_guard" --arg d "$wdir" --arg o "$wout" --argjson dw "$denyw" \
     --arg role "$role" --arg install "$install" --arg sb "${AGENT_SANDBOX:-on}" \
     --arg hosts "${hosts[*]:-}" --arg uid "$(id -u)" --arg state "$state" --arg t "$t" '
     ($ARGS.positional) as $sec
@@ -459,12 +481,13 @@ worker_settings() {
          | ("Read(\(.))", "Read(\(.)/**)")]}}
     | if $sb == "off" then . else .sandbox = ({
         enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false,
-        filesystem: {
-          allowWrite: ([$d, $o] + (if $t == $o then [] else [$t] end) + ["~/Library/Caches", "~/.cache"]
+        filesystem: ({
+          allowWrite: ((if $role == "verifier" then [] else [$d] end) + [$o]
+            + (if $t == $o then [] else [$t] end) + ["~/Library/Caches", "~/.cache"]
             + (if $state == "" then [] else ["\($state)/watchman"] end)
             + (if $install == "1" then ["~/Library/pnpm", "~/.pnpm-store", "~/.npm",
                  "/private/tmp/pnpm-store-operation-locks-\($uid)"] else [] end)),
-          denyRead: $sec},
+          denyRead: $sec} + (if $dw == [] then {} else {denyWrite: $dw} end)),
         network: {strictAllowlist: true, allowLocalBinding: true,
           # tsx (the test runner of TypeScript packages) binds its IPC socket here.
           allowUnixSockets: ["/private/tmp/claude-\($uid)/tsx-\($uid)"],
@@ -542,14 +565,14 @@ codex_run_config() {
   fi
   t=$(task_dir_of "$wout")
   printf 'permissions.worker.filesystem=%s\n' "$(jq -nc --arg o "$wout" --arg t "$t" --arg install "$install" --arg uid "$(id -u)" --argjson extra "$extra" \
-    --arg state "$WORKER_STATE_HOME" '
+    --arg state "$WORKER_STATE_HOME" --arg role "$role" '
     ($ARGS.positional | map({(.): "deny"}) | add // {}) as $deny
     | {":root": "read", ":tmpdir": "write", ($o): "write", ($t): "write", "~/Library/Caches": "write", "~/.cache": "write",
        "\($state)/watchman": "write"}
       + (if $install == "1" then {"~/Library/pnpm": "write", "~/.pnpm-store": "write", "~/.npm": "write",
            "/private/tmp/pnpm-store-operation-locks-\($uid)": "write"} else {} end)
       + $deny + ($extra | del(.[":workspace_roots"]))
-      + {":workspace_roots": ({".": "write"} + ($extra[":workspace_roots"] // {}))}' --args "${secrets[@]}" | toml_table)"
+      + {":workspace_roots": ({".": (if $role == "verifier" then "read" else "write" end)} + ($extra[":workspace_roots"] // {}))}' --args "${secrets[@]}" | toml_table)"
   printf 'permissions.worker.network=%s\n' "$(jq -nc --arg hosts "${hosts[*]:-}" '
     {enabled: true, allow_local_binding: true}
     + (($hosts | split(" ") | map(select(. != ""))) as $h | if ($h | length) > 0 then {domains: ($h | map({(.): "allow"}) | add)} else {} end)' | toml_table)"
@@ -1133,6 +1156,10 @@ done
 
 case " $ROLES " in *" $role "*) ;; *) die 2 "--role must be one of: $ROLES" ;; esac
 [ -n "$brief" ] && [ -r "$brief" ] || die 2 "--brief: cannot read ${brief:-(none)}"
+# Briefs are drafted by workers: a link could copy a file they cannot read into a prompt.
+if [ -L "$brief" ] || [ "$(cd "$(dirname "$brief")" && pwd -P)" != "$(cd "$(dirname "$brief")" && pwd -L)" ]; then
+  die 2 "--brief must be a regular file, not a link: $brief"
+fi
 [ -n "$out" ] || die 2 "--out is required"
 [ -d "$dir" ] || die 2 "--cwd: not a directory: $dir"
 [[ $timeout_min =~ ^[1-9][0-9]*$ ]] || die 2 "--timeout must be whole minutes"

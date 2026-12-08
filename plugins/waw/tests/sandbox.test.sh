@@ -400,7 +400,49 @@ case_prompt_paths() {
   assert_contains "$prompt" "$SETUP_UNDER_TEST/ask.sh" "ask.sh"
 }
 
+case_verifier_sandbox() {
+  local cwd=$ROOT/ver s out
+  mkdir -p "$cwd/src" "$cwd/.git" "$cwd/with space"
+  : >"$cwd/package.json"
+  cwd=$(cd "$cwd" && pwd -P)
+  # the run dir inside the worktree: every other top-level entry is write-denied
+  assert_exit 0 run_worker sb-ver verifier "$cwd"
+  s=$(settings_of sb-ver)
+  printf '%s' "$s" | jq -e --arg c "$cwd" '.sandbox.filesystem
+    | (.allowWrite | index($c) == null and index($c + "/.ship/t/agents") != null and index($c + "/.ship/t") != null)
+      and ((.denyWrite | sort) == ([".git", "package.json", "src", "with space"] | map($c + "/" + .) | sort))' >/dev/null ||
+    fail "verifier, run dir inside the worktree: $(jqs "$s" '.sandbox.filesystem | {allowWrite, denyWrite}')"
+  # the run dir outside it: the worktree itself is write-denied
+  mkdir -p "$ROOT/vermain/.ship/t/agents"
+  out=$(cd "$ROOT/vermain/.ship/t/agents" && pwd -P)
+  assert_exit 0 bash "$AGENT" run --role verifier --brief "$ROOT/brief.md" --cwd "$cwd" --out "$out" --name sb-ver2 --quiet
+  s=$(settings_of sb-ver2)
+  printf '%s' "$s" | jq -e --arg c "$cwd" --arg o "$out" '.sandbox.filesystem
+    | (.allowWrite | index($c) == null and index($o) != null) and .denyWrite == [$c]' >/dev/null ||
+    fail "verifier, run dir outside the worktree: $(jqs "$s" '.sandbox.filesystem | {allowWrite, denyWrite}')"
+  assert_exit 0 run_worker sb-ver-dev developer "$cwd"
+  s=$(settings_of sb-ver-dev)
+  assert_eq "$(jqs "$s" '.sandbox.filesystem.allowWrite[0]')" "$cwd" "a developer writes its worktree"
+  assert_eq "$(jqs "$s" '.sandbox.filesystem | has("denyWrite")')" false "no write deny for a developer"
+}
+
+case_brief_link_refused() {
+  local d=$ROOT/brieflink b
+  mkdir -p "$d/real/sub" "$d/wt"
+  d=$(cd "$d" && pwd -P)
+  printf 'sandbox test brief\n' >"$d/real/sub/brief.md"
+  ln -s "$d/real/sub/brief.md" "$d/link.md"
+  ln -s "$d/real" "$d/alias"
+  for b in "$d/link.md" "$d/alias/sub/brief.md"; do
+    assert_exit 2 bash "$AGENT" run --role developer --brief "$b" --cwd "$d/wt" --out "$d/out" \
+      --name sb-brief --quiet 2>"$d/err"
+    assert_contains "$(cat "$d/err")" "--brief must be a regular file, not a link: $b" "the link is named"
+  done
+}
+
 case_developer_sandbox
+case_verifier_sandbox
+case_brief_link_refused
 case_worker_git_and_state_env
 case_npmrc_userconfig
 case_accept_edits_tools
@@ -420,4 +462,4 @@ case_new_default_denies
 case_read_deny_file
 case_parent_env_allowlist
 case_proxy_credentials
-printf 'sandbox.test.sh: all twenty cases passed\n'
+printf 'sandbox.test.sh: all twenty-two cases passed\n'
