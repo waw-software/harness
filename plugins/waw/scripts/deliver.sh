@@ -132,8 +132,12 @@ default_allowed() {
   [ -f "$cfg" ] || return 1
   list=$(sed -n 's/^[[:space:]]*DELIVER_PUSH_DEFAULT_REPOS="\([^"]*\)"[[:space:]]*$/\1/p' "$cfg" | tail -n 1 |
     tr '[:upper:]' '[:lower:]')
-  # The URL the push goes to: pushurl and pushInsteadOf/insteadOf applied, not remote.origin.url.
-  key=$(repo_key "$(git remote get-url --push origin 2>/dev/null || true)")
+  # Where the push goes: pushurl and pushInsteadOf/insteadOf applied, not remote.origin.url.
+  # A push goes to every push URL, so there must be exactly one.
+  local urls
+  urls=$(git remote get-url --push --all origin 2>/dev/null || true)
+  [ -n "$urls" ] && [ "$(printf '%s\n' "$urls" | wc -l | tr -d ' ')" = 1 ] || return 1
+  key=$(repo_key "$urls")
   [ -n "$key" ] || return 1
   case " $list " in *" $key "*) ;; *) return 1 ;; esac
   [ "$branch" = "$(default_branch)" ]
@@ -165,7 +169,8 @@ lfs_upload() {
 push_upstream() { # push_upstream [<note>]: the plain push, after the caller's branch check
   lfs_upload
   echo "deliver: git push -u origin $branch${1:-}"
-  git_nohooks push -u origin "$branch" || die 1 "push failed (a rejected non-fast-forward push is never forced: fetch, rebase or merge first, or ask the developer)"
+  # a full refspec: remote.origin.push cannot map the branch to another remote ref
+  git_nohooks push -u origin "refs/heads/$branch:refs/heads/$branch" || die 1 "push failed (a rejected non-fast-forward push is never forced: fetch, rebase or merge first, or ask the developer)"
 }
 
 do_push() {

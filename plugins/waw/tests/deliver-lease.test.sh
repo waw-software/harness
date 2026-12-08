@@ -229,7 +229,7 @@ case_mr_stays_plain() {
   assert_eq "$rc" 0 "existing mr returned"
   assert_contains "$out" "an open merge request exists already: $url"
   assert_eq "$(log_lines push)" "1" "mr pushed once"
-  grep -Fq -- "$NOHOOKS push -u origin feat/m" "$GIT_LOG" || fail "mr used the plain push: [$(cat "$GIT_LOG")]"
+  grep -Fq -- "$NOHOOKS push -u origin refs/heads/feat/m:refs/heads/feat/m" "$GIT_LOG" || fail "mr used the plain push: [$(cat "$GIT_LOG")]"
   grep -q 'force-with-lease' "$GIT_LOG" && fail "a lease flag reached git from mr"
   grep -q 'mr create' "$GLAB_LOG" && fail "mr create ran although an mr exists"
   grep -Fq 'mr list --source-branch feat/m' "$GLAB_LOG" || fail "mr list was not asked"
@@ -401,7 +401,7 @@ case_lfs_push_before_push() {
   grep -Fqx 'push origin feat/l1' "$R/lfs.log" || fail "lfs push not run: [$(cat "$R/lfs.log")]"
   local l p
   l=$(grep -n -e ' lfs push origin feat/l1' "$GIT_LOG" | head -n 1 | cut -d: -f1)
-  p=$(grep -n -e ' push -u origin feat/l1' "$GIT_LOG" | head -n 1 | cut -d: -f1)
+  p=$(grep -n -e ' push -u origin refs/heads/feat/l1:' "$GIT_LOG" | head -n 1 | cut -d: -f1)
   [ -n "$l" ] && [ -n "$p" ] && [ "$l" -lt "$p" ] || fail "lfs push did not come before the push: [$(cat "$GIT_LOG")]"
   grep -Fq -e "$NOHOOKS lfs push" "$GIT_LOG" || fail "lfs push was not hooks-off: [$(cat "$GIT_LOG")]"
 

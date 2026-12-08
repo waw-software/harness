@@ -186,6 +186,29 @@ case_push_instead_of_decides() {
   assert_eq "$(osh refs/heads/main)" "$BEFORE" "bare unchanged"
 }
 
+case_two_push_urls_are_refused() {
+  # git pushes to every push URL: a listed first one cannot cover a second.
+  new_case twopush
+  allow "$KEY"
+  git -C "$C/clone" config --add remote.origin.pushurl "$URL"
+  git -C "$C/clone" config --add remote.origin.pushurl git@example.com:acme/other.git
+  dsh push
+  assert_eq "$rc" 3 "two push URLs"
+  assert_contains "$err" "is protected"
+  assert_eq "$(osh refs/heads/main)" "$BEFORE" "bare unchanged"
+}
+
+case_push_refspec_config_is_ignored() {
+  # remote.origin.push could map main to another remote ref; the push names both sides.
+  new_case pushspec
+  allow "$KEY"
+  git -C "$C/clone" config remote.origin.push refs/heads/main:refs/heads/elsewhere
+  dsh push
+  assert_eq "$rc" 0 "listed push with remote.origin.push set ($err)"
+  assert_eq "$(osh refs/heads/main)" "$(head_of)" "bare main has the commit"
+  assert_eq "$(osh refs/heads/elsewhere)" "" "nothing pushed to the mapped ref"
+}
+
 case_list_case_is_ignored() {
   new_case listcase
   allow "Example.COM/Acme/App"
@@ -214,6 +237,8 @@ case_mr_from_default_stays_refused
 case_key_normalisation
 case_pushurl_decides
 case_push_instead_of_decides
+case_two_push_urls_are_refused
+case_push_refspec_config_is_ignored
 case_list_case_is_ignored
 case_check_reports_the_allowance
 printf 'deliver-default.test.sh: all cases passed\n'
