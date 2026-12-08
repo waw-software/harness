@@ -10,7 +10,8 @@
 #                [--grant <glob>]... [--quiet]
 #       Runs the worker headless in --cwd (default: the current directory) with the brief as
 #       its prompt, and waits for it. Roles: investigator, developer, reviewer, tester,
-#       verifier.
+#       verifier. The verifier's process starts in its task dir (<x>/.ship/<slug>, else the run
+#       dir), not in --cwd, which it reads and cannot write.
 #       --resume continues an earlier worker session (its context is kept) with the brief as
 #       the next message: use it to send fixes back to the same worker. Give a new --name.
 #       --allow-install lets this worker run package installs (pnpm install, add, ...), which
@@ -263,7 +264,7 @@ denied_of() {
 # permissions.disableBypassPermissionsMode): the worker then runs in acceptEdits mode (edits
 # inside --cwd need no approval) with these rules. Anything else is refused, headless; the
 # project's own deny and ask rules still win (an ask is a refusal without a person).
-allowed_of() {
+allowed_of() { # allowed_of <role> <worktree>
   local read="Read Skill TodoWrite
 Bash(cat:*) Bash(head:*) Bash(tail:*) Bash(sed -n:*) Bash(less:*) Bash(find:*) Bash(ls:*) Bash(tree:*)
 Bash(wc:*) Bash(sort:*) Bash(uniq:*) Bash(cut:*) Bash(tr:*) Bash(awk:*) Bash(jq:*) Bash(diff:*) Bash(cmp:*)
@@ -277,7 +278,12 @@ Bash(npx tsc:*) Bash(npx eslint:*) Bash(npx prettier:*) Bash(npx jest:*) Bash(np
 Bash(timeout:*) Bash(sleep:*)
 Bash($HERE/ask.sh:*)"
   case $1 in
-    investigator | verifier) printf '%s\n%s' "$read" "Write Bash(mkdir -p:*)" ;;
+    investigator) printf '%s\n%s' "$read" "Write Bash(mkdir -p:*)" ;;
+    # it runs in its task dir, so it reads the worktree's git with -C
+    verifier)
+      printf '%s\n%s' "$read" "Write Bash(mkdir -p:*) Bash(git -C $2 diff:*) Bash(git -C $2 log:*)
+Bash(git -C $2 show:*) Bash(git -C $2 status:*)"
+      ;;
     reviewer) printf '%s' "$read" ;;
     developer) printf '%s\n%s' "$read" "Edit Write MultiEdit Bash(mkdir -p:*) Bash(touch:*)" ;;
     tester)
@@ -418,14 +424,21 @@ registry_hosts() {
   grep -hoE 'https?://[^/:" ]+' "$1/.npmrc" "$HOME/.npmrc" 2>/dev/null | sed 's#^.*//##' | sort -u
 }
 
+# rebase_denies <dir>: the JSON of `codex-policy.mjs read-denies` on stdin, with the globs that
+# are relative to the project (":workspace_roots") rewritten as paths under <dir>.
+rebase_denies() {
+  jq -c --arg d "$1" '. + ((.[":workspace_roots"] // {}) | with_entries(.key = "\($d)/\(.key)"))
+    | del(.[":workspace_roots"])'
+}
+
 # worker_settings <role> <dir> <run dir> <allow_install 0|1> [<state dir>]: the --settings JSON
 # of a worker (sandbox-check gives no state dir).
 #   hooks        worker-guard.sh and guard-push.sh before Bash, Edit and Write calls;
 #   permissions  Read denied on SECRET_PATHS;
 #   sandbox      Claude Code's OS sandbox (Seatbelt on macOS) around every Bash command and
 #                its children: writes only in <dir>, <run dir>, its task dir (task_dir_of), the
-#                per-user temp dir and the tool caches (a verifier: not in <dir>, see denyWrite
-#                below); reads none of SECRET_PATHS; no network host (an install worker:
+#                per-user temp dir and the tool caches (a verifier: not in <dir>); reads none of
+#                SECRET_PATHS; no network host (an install worker:
 #                its package registries, and the pnpm 12 store operation lock, which pnpm
 #                keeps in /tmp/pnpm-store-operation-locks-<uid>), localhost allowed (tests start servers); no
 #                unsandboxed retry, and no worker without the sandbox. Watchman gets a private
@@ -449,28 +462,16 @@ worker_settings() {
     hosts=(registry.npmjs.org)
     while IFS= read -r p; do [ -z "$p" ] || hosts+=("$p"); done < <(registry_hosts "$wdir")
   fi
-  # The verifier does not write its worktree. Leaving <dir> out of allowWrite is not enough:
-  # Claude Code's sandbox lets a command write its cwd. A deny wins over an allow, so with the
-  # run dir inside <dir> every top-level entry but the one holding it is denied (listed now: a
-  # new top-level file stays creatable); with the run dir outside, <dir> itself.
-  local deny=() keep e
+  # The verifier does not write <dir>: it is in no write list, and the verifier runs in its task
+  # dir, so the sandbox's write grant of the cwd covers only that. The project's settings do
+  # not load from there either: its Read denies are given here, as paths under <dir>.
   if [ "$role" = verifier ]; then
-    case $wout/ in
-      "$wdir"/*)
-        keep=${wout#"$wdir"}
-        keep=${keep#/}
-        keep=${keep%%/*}
-        for e in "$wdir"/* "$wdir"/.[!.]* "$wdir"/..?*; do
-          if [ ! -e "$e" ] && [ ! -L "$e" ]; then continue; fi
-          [ "${e##*/}" = "$keep" ] || deny+=("$e")
-        done
-        ;;
-      *) deny=("$wdir") ;;
-    esac
+    local project
+    project=$(node "$HERE/codex-policy.mjs" read-denies "$wdir" | rebase_denies "$wdir" | jq -r 'keys[]') ||
+      die 3 "could not read the project's permission rules"
+    while IFS= read -r p; do [ -z "$p" ] || secrets+=("$p"); done <<<"$project"
   fi
-  local denyw
-  denyw=$(jq -nc '$ARGS.positional' --args ${deny[@]+"${deny[@]}"})
-  jq -nc --arg g "$guard" --arg pg "$push_guard" --arg d "$wdir" --arg o "$wout" --argjson dw "$denyw" \
+  jq -nc --arg g "$guard" --arg pg "$push_guard" --arg d "$wdir" --arg o "$wout" \
     --arg role "$role" --arg install "$install" --arg sb "${AGENT_SANDBOX:-on}" \
     --arg hosts "${hosts[*]:-}" --arg uid "$(id -u)" --arg state "$state" --arg t "$t" '
     ($ARGS.positional) as $sec
@@ -481,13 +482,13 @@ worker_settings() {
          | ("Read(\(.))", "Read(\(.)/**)")]}}
     | if $sb == "off" then . else .sandbox = ({
         enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false,
-        filesystem: ({
+        filesystem: {
           allowWrite: ((if $role == "verifier" then [] else [$d] end) + [$o]
             + (if $t == $o then [] else [$t] end) + ["~/Library/Caches", "~/.cache"]
             + (if $state == "" then [] else ["\($state)/watchman"] end)
             + (if $install == "1" then ["~/Library/pnpm", "~/.pnpm-store", "~/.npm",
                  "/private/tmp/pnpm-store-operation-locks-\($uid)"] else [] end)),
-          denyRead: $sec} + (if $dw == [] then {} else {denyWrite: $dw} end)),
+          denyRead: $sec},
         network: {strictAllowlist: true, allowLocalBinding: true,
           # tsx (the test runner of TypeScript packages) binds its IPC socket here.
           allowUnixSockets: ["/private/tmp/claude-\($uid)/tsx-\($uid)"],
@@ -564,15 +565,17 @@ codex_run_config() {
     while IFS= read -r p; do [ -z "$p" ] || hosts+=("$p"); done < <(registry_hosts "$wdir")
   fi
   t=$(task_dir_of "$wout")
+  # a verifier's workspace root is its task dir (its cwd): the project's denies stay on <dir>
+  [ "$role" != verifier ] || extra=$(printf '%s' "$extra" | rebase_denies "$wdir")
   printf 'permissions.worker.filesystem=%s\n' "$(jq -nc --arg o "$wout" --arg t "$t" --arg install "$install" --arg uid "$(id -u)" --argjson extra "$extra" \
-    --arg state "$WORKER_STATE_HOME" --arg role "$role" '
+    --arg state "$WORKER_STATE_HOME" '
     ($ARGS.positional | map({(.): "deny"}) | add // {}) as $deny
     | {":root": "read", ":tmpdir": "write", ($o): "write", ($t): "write", "~/Library/Caches": "write", "~/.cache": "write",
        "\($state)/watchman": "write"}
       + (if $install == "1" then {"~/Library/pnpm": "write", "~/.pnpm-store": "write", "~/.npm": "write",
            "/private/tmp/pnpm-store-operation-locks-\($uid)": "write"} else {} end)
       + $deny + ($extra | del(.[":workspace_roots"]))
-      + {":workspace_roots": ({".": (if $role == "verifier" then "read" else "write" end)} + ($extra[":workspace_roots"] // {}))}' --args "${secrets[@]}" | toml_table)"
+      + {":workspace_roots": ({".": "write"} + ($extra[":workspace_roots"] // {}))}' --args "${secrets[@]}" | toml_table)"
   printf 'permissions.worker.network=%s\n' "$(jq -nc --arg hosts "${hosts[*]:-}" '
     {enabled: true, allow_local_binding: true}
     + (($hosts | split(" ") | map(select(. != ""))) as $h | if ($h | length) > 0 then {domains: ($h | map({(.): "allow"}) | add)} else {} end)' | toml_table)"
@@ -1156,10 +1159,6 @@ done
 
 case " $ROLES " in *" $role "*) ;; *) die 2 "--role must be one of: $ROLES" ;; esac
 [ -n "$brief" ] && [ -r "$brief" ] || die 2 "--brief: cannot read ${brief:-(none)}"
-# Briefs are drafted by workers: a link could copy a file they cannot read into a prompt.
-if [ -L "$brief" ] || [ "$(cd "$(dirname "$brief")" && pwd -P)" != "$(cd "$(dirname "$brief")" && pwd -L)" ]; then
-  die 2 "--brief must be a regular file, not a link: $brief"
-fi
 [ -n "$out" ] || die 2 "--out is required"
 [ -d "$dir" ] || die 2 "--cwd: not a directory: $dir"
 [[ $timeout_min =~ ^[1-9][0-9]*$ ]] || die 2 "--timeout must be whole minutes"
@@ -1271,7 +1270,16 @@ mkdir "$WORKER_STATE_HOME/watchman" || die 3 "could not create $WORKER_STATE_HOM
 # Claude Code's version locks stay where the developer's updater looks, or it may remove a version in use
 claude_state=${XDG_STATE_HOME:-$HOME/.local/state}/claude
 mkdir -p "$claude_state" && ln -s "$claude_state" "$WORKER_STATE_HOME/claude" || die 3 "could not link $claude_state into $WORKER_STATE_HOME"
-cp "$brief" "$out/$name.brief.md"
+# Briefs are drafted by workers: a link could copy a file they cannot read into a prompt, and a
+# worker could swap the path between a check and a read. So it is copied once, without following
+# a link, to where no worker writes; the copy is checked and is what the worker gets.
+staged=$WORKER_STATE_HOME/brief.md
+cp -P "$brief" "$staged" || die 2 "--brief: cannot read $brief"
+if [ -L "$staged" ] || [ ! -f "$staged" ] ||
+  [ "$(cd "$(dirname "$brief")" && pwd -P)" != "$(cd "$(dirname "$brief")" && pwd -L)" ]; then
+  die 2 "--brief must be a regular file, not a link: $brief"
+fi
+cp "$staged" "$out/$name.brief.md"
 : >"$log"
 : >"$err"
 touch "$events"
@@ -1311,7 +1319,7 @@ args+=(--disallowedTools "${denied[@]}")
 if [ "$mode" = acceptEdits ]; then
   allowed=()
   # A rule is a tool name or Bash(...), which may hold spaces: Bash(git status:*).
-  while IFS= read -r rule; do allowed+=("$rule"); done < <(allowed_of "$role" | grep -oE 'Bash\([^)]*\)|[A-Za-z]+')
+  while IFS= read -r rule; do allowed+=("$rule"); done < <(allowed_of "$role" "$dir" | grep -oE 'Bash\([^)]*\)|[A-Za-z]+')
   args+=(--allowedTools "${allowed[@]}")
 fi
 if [ "$runner" = codex ]; then
@@ -1323,7 +1331,7 @@ if [ "$runner" = codex ]; then
   cxargs=(--json --skip-git-repo-check --dangerously-bypass-hook-trust --output-schema "$strict" -m "$model")
   while IFS= read -r kv; do cxargs+=(-c "$kv"); done < <(codex_run_config "$role" "$dir" "$out" "$allow_install" "$read_denies")
   AGENT_ALLOWED_V=""
-  if [ "$mode" = acceptEdits ]; then AGENT_ALLOWED_V=$(allowed_of "$role" | grep -oE 'Bash\([^)]*\)'); fi
+  if [ "$mode" = acceptEdits ]; then AGENT_ALLOWED_V=$(allowed_of "$role" "$dir" | grep -oE 'Bash\([^)]*\)'); fi
 fi
 
 queued_started=$(date +%s)
@@ -1476,7 +1484,7 @@ fp=$!
 
 # The worker runs in segments: the brief, then one more for each steering message (the same
 # session, resumed, with the message as the next prompt).
-seg=0 input=$out/$name.brief.md
+seg=0 input=$staged
 while :; do
   if [ "$seg" = 0 ] && [ -z "$resume" ]; then sarg=(--session-id "$session"); else sarg=(--resume "$session"); fi
   if [ "$runner" = codex ] && [ "$seg" -gt 0 ] && [ -z "$session" ]; then
@@ -1501,7 +1509,9 @@ while :; do
       : >"$AGENT_TEST_PAUSE_AFTER_GATE.reached"
       while [ ! -e "$AGENT_TEST_PAUSE_AFTER_GATE" ]; do sleep 0.1; done
     fi
-    cd "$dir"
+    # A sandbox grants writes in the process's cwd: the verifier, which does not write the
+    # worktree, starts in its task dir (AGENT_SCOPE stays the worktree).
+    if [ "$role" = verifier ]; then cd "$task_dir"; else cd "$dir"; fi
     # The worker's CLI starts from an empty environment (env -i): a short allowlist, the names
     # of AGENT_WORKER_ENV, and the values computed here. The route's settings.json is the only
     # source of the endpoint and the key: nothing the commander's environment holds (a

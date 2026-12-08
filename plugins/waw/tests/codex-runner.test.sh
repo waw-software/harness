@@ -165,10 +165,16 @@ done
 assert_contains "$args" '":workspace_roots" = { "." = "write"' "a developer writes its worktree"
 rm -f "$HOME/.claude/waw/read-deny"
 
-# 10. a verifier's shell reads its worktree and writes only the run and task dirs
+# 10. a verifier starts in its task dir, its workspace root: nothing of the worktree is writable,
+# and the project's Read denies stay on the worktree
+printf '{"permissions":{"deny":["Read(.env)"]}}\n' >"$WT/.claude/settings.json"
 : >"$ARGS"
 bash "$AGENT" run --role verifier --brief "$TEST_ROOT/brief.md" --out "$OUT" --cwd "$WT" --name ver-a --quiet >/dev/null 2>&1 || true
+rm -f "$WT/.claude/settings.json"
 args=$(cat "$ARGS")
-assert_contains "$args" '":workspace_roots" = { "." = "read"' "the verifier's worktree is read-only"
+grep -qxF "PWD=$WT/.ship/t" "$TEST_ROOT/codex-env-ver-a.log" || fail "the verifier does not start in its task dir"
+assert_contains "$args" '":workspace_roots" = { "." = "write"' "the verifier's workspace root is writable"
 assert_contains "$args" "\"$OUT\" = \"write\"" "the verifier's run dir is writable"
 assert_contains "$args" "\"$WT/.ship/t\" = \"write\"" "the verifier's task dir is writable"
+assert_contains "$args" "\"$WT/**/.env\" = \"deny\"" "the project's Read(.env) deny stays on the worktree"
+case $args in *"\"$WT\" = \"write\""*) fail "the worktree is writable for the verifier" ;; esac

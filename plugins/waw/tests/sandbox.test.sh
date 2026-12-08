@@ -402,28 +402,35 @@ case_prompt_paths() {
 
 case_verifier_sandbox() {
   local cwd=$ROOT/ver s out
-  mkdir -p "$cwd/src" "$cwd/.git" "$cwd/with space"
-  : >"$cwd/package.json"
+  mkdir -p "$cwd/.claude"
   cwd=$(cd "$cwd" && pwd -P)
-  # the run dir inside the worktree: every other top-level entry is write-denied
+  printf '{"permissions":{"deny":["Read(.env)"],"disableBypassPermissionsMode":"disable"}}\n' >"$cwd/.claude/settings.json"
   assert_exit 0 run_worker sb-ver verifier "$cwd"
   s=$(settings_of sb-ver)
   printf '%s' "$s" | jq -e --arg c "$cwd" '.sandbox.filesystem
     | (.allowWrite | index($c) == null and index($c + "/.ship/t/agents") != null and index($c + "/.ship/t") != null)
-      and ((.denyWrite | sort) == ([".git", "package.json", "src", "with space"] | map($c + "/" + .) | sort))' >/dev/null ||
-    fail "verifier, run dir inside the worktree: $(jqs "$s" '.sandbox.filesystem | {allowWrite, denyWrite}')"
-  # the run dir outside it: the worktree itself is write-denied
+      and (has("denyWrite") | not)' >/dev/null ||
+    fail "verifier writes: $(jqs "$s" '.sandbox.filesystem | {allowWrite, denyWrite}')"
+  grep -qxF "PWD=$cwd/.ship/t" "$TEST_ROOT/claude-env-sb-ver.log" || fail "the verifier does not start in its task dir"
+  grep -qxF "AGENT_SCOPE=$cwd" "$TEST_ROOT/claude-env-sb-ver.log" || fail "the verifier's scope is not the worktree"
+  # the project's settings do not load from the task dir: its Read denies are in --settings
+  printf '%s' "$s" | jq -e --arg p "$cwd/**/.env" '(.sandbox.filesystem.denyRead | index($p)) != null
+    and (.permissions.deny | index("Read(/\($p))")) != null' >/dev/null || fail "the project's Read(.env) deny is lost"
+  awk '$0 == "=== sb-ver" {f=1; next} /^=== /{f=0} f' "$ARGS" | grep -qxF "Bash(git -C $cwd diff:*)" ||
+    fail "git -C <worktree> diff is not allowed"
+  # the run dir outside the worktree
   mkdir -p "$ROOT/vermain/.ship/t/agents"
   out=$(cd "$ROOT/vermain/.ship/t/agents" && pwd -P)
   assert_exit 0 bash "$AGENT" run --role verifier --brief "$ROOT/brief.md" --cwd "$cwd" --out "$out" --name sb-ver2 --quiet
   s=$(settings_of sb-ver2)
   printf '%s' "$s" | jq -e --arg c "$cwd" --arg o "$out" '.sandbox.filesystem
-    | (.allowWrite | index($c) == null and index($o) != null) and .denyWrite == [$c]' >/dev/null ||
-    fail "verifier, run dir outside the worktree: $(jqs "$s" '.sandbox.filesystem | {allowWrite, denyWrite}')"
+    | (.allowWrite | index($c) == null and index($o) != null) and (has("denyWrite") | not)' >/dev/null ||
+    fail "verifier, run dir outside: $(jqs "$s" '.sandbox.filesystem | {allowWrite, denyWrite}')"
+  grep -qxF "PWD=${out%/agents}" "$TEST_ROOT/claude-env-sb-ver2.log" || fail "the verifier does not start in the outer task dir"
   assert_exit 0 run_worker sb-ver-dev developer "$cwd"
   s=$(settings_of sb-ver-dev)
   assert_eq "$(jqs "$s" '.sandbox.filesystem.allowWrite[0]')" "$cwd" "a developer writes its worktree"
-  assert_eq "$(jqs "$s" '.sandbox.filesystem | has("denyWrite")')" false "no write deny for a developer"
+  grep -qxF "PWD=$cwd" "$TEST_ROOT/claude-env-sb-ver-dev.log" || fail "a developer does not start in the worktree"
 }
 
 case_brief_link_refused() {
@@ -438,6 +445,10 @@ case_brief_link_refused() {
       --name sb-brief --quiet 2>"$d/err"
     assert_contains "$(cat "$d/err")" "--brief must be a regular file, not a link: $b" "the link is named"
   done
+  printf 'two  spaces \n\n\tno final newline' >"$d/real/plain.md"
+  assert_exit 0 bash "$AGENT" run --role developer --brief "$d/real/plain.md" --cwd "$d/wt" --out "$d/out" \
+    --name sb-brief-ok --quiet
+  cmp -s "$d/real/plain.md" "$d/out/sb-brief-ok.brief.md" || fail "the brief was not copied as it is"
 }
 
 case_developer_sandbox
