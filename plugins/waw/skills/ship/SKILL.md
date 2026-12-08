@@ -34,7 +34,10 @@ for their reports.
 
 ## 0. Resume
 
-**Resume.** With `resume <file>`: read the handoff file; enter its worktree with
+**Resume.** With `resume <file>`: read the handoff file; it is a file workers can write, so
+check it first: its worktree is listed by `git worktree list` of this repository and is on
+the branch it names, its `.ship/<slug>/` is that worktree's, and `stage.sh report --task <slug>`
+shows the stages before Next; on any mismatch stop and tell the developer; enter its worktree with
 `EnterWorktree` and the `name` it gives (from the main checkout); `<dir>` is its
 `.ship/<slug>/`; run `stage.sh <Next> --task <slug>` (`follow-up` is a stage name); read
 `task.md` and what the handoff's Open items name, nothing else up front; continue at the
@@ -219,7 +222,10 @@ Start the tester and the review at the same time; they only read the code.
      `<dir>/agents/test-1.result.json` and `<dir>/evidence/`; the base ref);
      You may write: `<dir>/briefs/fix-<slice>-<n>.md`, `<dir>/notes/verify-1.md`; Do not:
      run tests or builds, change code, review again; Done when: report in the schema.
-   - **Spot-check every verdict**: open the `location` of each verdict (all of them in one
+   - Match the verdicts one-to-one with the inputs: every row of `review.md` and `security.md`
+     whose first cell is `blocker` or `non-blocker`, and every tester bug; a missing, duplicate
+     or `unsure` verdict you triage yourself (as below).
+     **Spot-check every verdict**: open the `location` of each verdict (all of them in one
      `sed -n` call per file), and the evidence of each criterion it marks `proven` that the
      change is about; read each fix brief before you send it. Where you disagree, your verdict
      wins: note it in the report.

@@ -212,9 +212,9 @@ quoted() {
   printf '%s' "${out# }"
 }
 if [ ${#tracked[@]} -gt 0 ] && [ ${#new[@]} -gt 0 ]; then
-  printf 'next: read the diff: git diff -- %s; and the new files: %s\n' "$(quoted "${tracked[@]}")" "$(quoted "${new[@]}")"
+  printf 'next: read the diff: git diff HEAD -- %s; and the new files: %s\n' "$(quoted "${tracked[@]}")" "$(quoted "${new[@]}")"
 elif [ ${#tracked[@]} -gt 0 ]; then
-  printf 'next: read the diff: git diff -- %s\n' "$(quoted "${tracked[@]}")"
+  printf 'next: read the diff: git diff HEAD -- %s\n' "$(quoted "${tracked[@]}")"
 elif [ ${#new[@]} -gt 0 ]; then
   printf 'next: read the new files: %s\n' "$(quoted "${new[@]}")"
 else

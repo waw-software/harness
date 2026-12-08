@@ -134,11 +134,22 @@ $OUT"
   printf '%s\n' "$OUT" | grep -q 'a\.txt *|' && fail "diff --stat of a file not owned:
 $OUT"
   has ' new src/new.sh (3 lines)'
-  has 'next: read the diff: git diff -- src/b.sh; and the new files: src/new.sh'
+  has 'next: read the diff: git diff HEAD -- src/b.sh; and the new files: src/new.sh'
 
   rm "$WT/src/new.sh"
   check
-  has 'next: read the diff: git diff -- src/b.sh'
+  has 'next: read the diff: git diff HEAD -- src/b.sh'
+}
+
+case_check_staged_only() {
+  fixture
+  rm "$WT/src/new.sh"
+  git -C "$WT" add src/b.sh
+  check
+  has '  owned    src/b.sh'
+  printf '%s\n' "$OUT" | grep -q 'src/b.sh *|' || fail "no diff --stat line of the staged src/b.sh:
+$OUT"
+  has 'next: read the diff: git diff HEAD -- src/b.sh'
 }
 
 case_check_only_new_files() {
@@ -244,6 +255,7 @@ case_check_commands_and_concerns
 case_check_scope
 case_check_rename_and_links
 case_check_diffstat
+case_check_staged_only
 case_check_only_new_files
 case_check_no_brief
 case_check_glob

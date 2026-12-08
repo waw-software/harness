@@ -31,7 +31,7 @@ case_ship_uses_drafts() {
 case_ship_verifier() {
   grep -qE -- '--role verifier|verify-1' "$SKILL" ||
     fail "skills/ship/SKILL.md names neither '--role verifier' nor 'verify-1'"
-  has "$SKILL" 'Spot-check every verdict' 'handoff.md'
+  has "$SKILL" 'Spot-check every verdict' 'handoff.md' 'one-to-one'
 }
 
 case_ship_check() {
@@ -40,7 +40,7 @@ case_ship_check() {
 
 case_ship_resume() {
   local section handoff done_mark
-  has "$SKILL" 'resume <'
+  has "$SKILL" 'resume <' 'git worktree list' 'on any mismatch stop'
   section=$(awk '/^## 7\. / {f = 1; print; next} /^## / {f = 0} f' "$SKILL")
   handoff=$(printf '%s\n' "$section" | grep -nF -- 'handoff.md' | head -n 1 | cut -d: -f1)
   done_mark=$(printf '%s\n' "$section" | grep -nF -- 'stage.sh done --task <slug>' |

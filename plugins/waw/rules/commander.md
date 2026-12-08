@@ -252,7 +252,7 @@ commit, developer session); Open items; Not covered. At most ~150 lines.
 A report is a claim. Before you accept it:
 - **Developer**: `agent.sh check <dir>/agents <name>` shows its status, failed commands,
   concerns, out-of-scope needs and its owned files against the worktree's changes; any
-  `OUTSIDE` line: send it back. Then read the diff of its owned files (`git diff -- <files>`);
+  `OUTSIDE` line: send it back. Then read the diff of its owned files (`git diff HEAD -- <files>`);
   its `commands_run` passed; `out_of_scope_needs` and
   `concerns` are handled (another slice, a decision, or the developer). Then commit exactly
   its files (`deliver.sh commit` with the owned files as paths; never all files while others work), message in the
@@ -271,7 +271,7 @@ A report is a claim. Before you accept it:
   task**; a second only when the first found a blocker. What remains goes into the report.
 - **Verifier**: open the `location` of every verdict and the evidence of the criteria the
   change is about; your verdict wins where you disagree. Send its fix briefs only after
-  reading them.
+  reading them. Each finding and bug has exactly one verdict; triage a missing one yourself.
 - **Tester**: `pass` only with evidence for every criterion; open the key screenshots. A
   bug goes to a developer as a brief with the tester's steps, expected and actual.
   `pass-with-exclusions`: accept it only after you check each exclusion against its error
