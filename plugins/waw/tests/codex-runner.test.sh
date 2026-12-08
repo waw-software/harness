@@ -13,7 +13,7 @@ mkdir -p "$CX"
 printf '{"tokens":"fake"}\n' >"$CX/auth.json"
 mkdir -p "$HOME/.agents/skills/mine"
 printf -- '---\nname: mine\ndescription: the developer'"'"'s own\n---\n' >"$HOME/.agents/skills/mine/SKILL.md"
-{ cat "$WAW_CONFIG"; echo 'AGENT_DEVELOPER_ROUTE="codex"'; echo 'AGENT_TESTER_ROUTE="codex"'; } >"$TEST_ROOT/config.codex"
+{ cat "$WAW_CONFIG"; echo 'AGENT_DEVELOPER_ROUTE="codex"'; echo 'AGENT_TESTER_ROUTE="codex"'; echo 'AGENT_VERIFIER_ROUTE="codex"'; } >"$TEST_ROOT/config.codex"
 export WAW_CONFIG=$TEST_ROOT/config.codex
 # The worker starts from an empty environment: the fake codex reads these names from ours.
 export AGENT_WORKER_ENV="TEST_ROOT FAKE_CODEX_MODE"
@@ -43,6 +43,8 @@ assert_contains "$args" "developer_instructions=" "role prompt passed"
 assert_contains "$args" "permissions.worker.filesystem=" "sandbox passed"
 assert_contains "$args" '"~/.ssh" = "deny"' "secrets denied to reads"
 assert_contains "$args" "\"$OUT\" = \"write\"" "run dir writable"
+assert_contains "$args" "\"$WT/.ship/t\" = \"write\"" "the task dir is writable"
+assert_contains "$args" "\"NPM_CONFIG_USERCONFIG\" = \"$HOME/.local/state/waw/s." "npm and pnpm read an empty user config"
 assert_contains "$args" "\"AGENT_NAME\" = \"dev-a\"" "the shell gets AGENT_NAME for ask.sh"
 assert_contains "$args" "You run as a Codex session" "the Codex note is in the role prompt"
 assert_contains "$args" "\"GIT_CONFIG_GLOBAL\" = \"$SETUP_UNDER_TEST/lib/worker.gitconfig\"" "the shell gets the worker's git config"
@@ -83,6 +85,8 @@ sleep 1
 bash "$AGENT" stop dev-c >/dev/null
 rc=0; wait "$p" || rc=$?
 assert_eq "$rc" 6 "stopped exit"
+assert_eq "$(jq -r 'select(.kind == "run" and .name == "dev-c") | "\(.cost_basis) \(.cost_incomplete)"' \
+  "$AGENT_STATE_DIR/ledger.jsonl")" "sub false" "a stopped subscription run is not cost-incomplete"
 
 # 5. not logged in
 mv "$CX/auth.json" "$CX/auth.json.off"
@@ -158,4 +162,19 @@ for p in "~/.gnupg" "~/.kube" "~/.zsh_history" "~/Library/Application Support/Go
   "~/Library/Application Support/Code/User/globalStorage" "$TEST_ROOT/sibling checkout"; do
   assert_contains "$args" "\"$p\" = \"deny\"" "codex deny: $p"
 done
+assert_contains "$args" '":workspace_roots" = { "." = "write"' "a developer writes its worktree"
 rm -f "$HOME/.claude/waw/read-deny"
+
+# 10. a verifier starts in its task dir, its workspace root: nothing of the worktree is writable,
+# and the project's Read denies stay on the worktree
+printf '{"permissions":{"deny":["Read(.env)"]}}\n' >"$WT/.claude/settings.json"
+: >"$ARGS"
+bash "$AGENT" run --role verifier --brief "$TEST_ROOT/brief.md" --out "$OUT" --cwd "$WT" --name ver-a --quiet >/dev/null 2>&1 || true
+rm -f "$WT/.claude/settings.json"
+args=$(cat "$ARGS")
+grep -qxF "PWD=$WT/.ship/t" "$TEST_ROOT/codex-env-ver-a.log" || fail "the verifier does not start in its task dir"
+assert_contains "$args" '":workspace_roots" = { "." = "write"' "the verifier's workspace root is writable"
+assert_contains "$args" "\"$OUT\" = \"write\"" "the verifier's run dir is writable"
+assert_contains "$args" "\"$WT/.ship/t\" = \"write\"" "the verifier's task dir is writable"
+assert_contains "$args" "\"$WT/**/.env\" = \"deny\"" "the project's Read(.env) deny stays on the worktree"
+case $args in *"\"$WT\" = \"write\""*) fail "the worktree is writable for the verifier" ;; esac

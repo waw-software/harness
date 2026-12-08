@@ -15,6 +15,8 @@
 #                                   write the setup the developer chose (format: the configure
 #                                   skill, "Choices file"); backs up what it replaces in
 #                                   <home>/backups/<time>/ and prints each change.
+#                                   workers.verifier is optional: without it the verifier runs
+#                                   on the investigator's model and route.
 #   configure.sh check              verify the setup: PASS, TODO (with the command that fixes it)
 #                                   or FAIL per item. Exit 0 when nothing is TODO or FAIL.
 #   configure.sh uninstall [--purge] [--keep-plugin]
@@ -49,6 +51,7 @@ CONFIG_DIR=$(normpath "$CONFIG_DIR")
 AS_HOME=$(normpath "$AS_HOME")
 APPLIED=$AS_HOME/applied.json # what apply changed in settings.json, for uninstall
 ROLES="investigator developer reviewer tester"
+OPTIONAL_ROLES="verifier" # written only when chosen; agent.sh falls back to the investigator's
 MODEL_RE='^[A-Za-z0-9._/:@+()# -]+$'
 NAME_RE='^[a-z0-9][a-z0-9-]{0,39}$'
 KEYCHAIN_RE='^[A-Za-z0-9._-]{1,64}$'
@@ -328,7 +331,10 @@ apply() {
       [[ $url =~ ^https://[A-Za-z0-9.:/_-]+$ ]] || die 2 "route $r: url has characters it may not have"
     fi
   done
-  for role in $ROLES; do
+  for role in $ROLES $OPTIONAL_ROLES; do
+    case " $OPTIONAL_ROLES " in
+      *" $role "*) jq -e --arg r "$role" '.workers[$r] != null' "$choices" >/dev/null || continue ;;
+    esac
     m=$(jq -r --arg r "$role" '.workers[$r].model // ""' "$choices")
     route=$(jq -r --arg r "$role" '.workers[$r].route // ""' "$choices")
     [[ $m =~ $MODEL_RE ]] || die 2 "workers.$role.model is missing or has characters it may not have"
@@ -420,7 +426,10 @@ apply() {
     printf '# waw config, written by /configure on %s. KEY="value" lines, parsed and never sourced.\n' "$(date +%Y-%m-%d)"
     printf '# Workers (agent.sh): model and route per role. A route is %s/workers/<route>/,\n' "$AS_HOME"
     printf '# a Claude Code config dir whose settings.json names the endpoint and the key helper.\n'
-    for role in $ROLES; do
+    for role in $ROLES $OPTIONAL_ROLES; do
+      case " $OPTIONAL_ROLES " in
+        *" $role "*) jq -e --arg r "$role" '.workers[$r] != null' "$choices" >/dev/null || continue ;;
+      esac
       k=$(printf '%s' "$role" | tr a-z A-Z)
       printf 'AGENT_%s_MODEL="%s"\n' "$k" "$(jq -r --arg r "$role" '.workers[$r].model' "$choices")"
       printf 'AGENT_%s_ROUTE="%s"\n' "$k" "$(jq -r --arg r "$role" '.workers[$r].route' "$choices")"

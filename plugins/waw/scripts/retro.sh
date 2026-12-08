@@ -20,9 +20,12 @@
 # Prints: the runs per role and model (interrupted: a run-start without a run, or a run with
 # that status; failed: any other status than ok; fix runs: names ending in -fix<n>; ~ marks
 # a cost without the runs that have no price, sub a cost of subscription runs only), the fix
-# runs per developer slice (a slice: project, task and name without -fix<n>), the events and
-# the most frequent BLOCKED texts (without the "PreToolUse:<tool> hook error: [<hook>]: "
-# prefix, cut at 100 characters), the commander's stages, and the total cost.
+# runs per developer slice (a slice: project, task and name without -fix<n>) and the slices
+# by their number of fix runs (0, 1, 2, 3+), the events, QUESTION and FAILING also by cause
+# (read from the event text), the most frequent BLOCKED texts (without the
+# "PreToolUse:<tool> hook error: [<hook>]: " prefix, cut at 100 characters), without a
+# project filter one row per project (runs, slices, fix runs per slice, QUESTION, FAILING,
+# BLOCKED, worker cost), the commander's stages, and the total cost.
 # The records of smoke.sh (project agentic-smoke.<suffix>) are not in the runs, slices,
 # events or worker costs; without a project filter a last line counts its runs. They still
 # count as records of the session that started them.
@@ -112,6 +115,38 @@ PROGRAM='
   def selected: ($project == "" or .project == $project) and ($task == "" or .task == $task);
   def is_fix: (.name // "") | test("-fix[0-9]+$");
   def smoke: (.project // "") | test("^agentic-smoke\\.");
+  def qcauses: ["needs a file outside its slice", "brief or plan contradicts the code",
+    "checks red before the slice", "other"];
+  def qcause:
+    ascii_downcase as $t
+    | if $t | test("outside (my|its|the|this|part\\.md.s) ?(slice|files?|scope|brief|owned|list)|files? outside|not in my (owned )?(files|slice|scope|list)|\\((not mine|not owned)\\)|not (owned|mine)\\b|(i|we) (do not|don.t) own|not (one of )?my (owned )?files|unowned|another slice|other slice|owned by (s[0-9]|slice|dev|another|p[0-9])|which is not in my")
+      then "needs a file outside its slice"
+    elif $t | test("contradict|conflicts? with|inconsistent|cannot pass (as written|with any)|(brief|plan|spec|task\\.md|part\\.md|interfaces?)(.s)? [^.;]{0,60}(but|says|names|gives|wants|expects|has no|lacks)|does not (compile|exist|match)|doesn.t (compile|exist|match)")
+      then "brief or plan contradicts the code"
+    elif $t | test("(fail|red|broken)[a-z]* (before|on (main|head|the base|base))|already (fail|red|broken)|pre-?existing|baseline|not in my code|only in (the )?committed|in [0-9]+ committed tests|base run")
+      then "checks red before the slice"
+    else "other" end;
+  def fcauses: ["Edit string not found", "file not read", "tool not available",
+    "sandbox or permission denied", "network", "other"];
+  def fcause:
+    # the npmrc warning of pnpm is not the failure that follows it
+    gsub("\\[WARN\\] Issue while reading \"[^\"]*\\.npmrc\"\\. Operation not permitted \\(os error 1\\)"; "")
+    | if test("String to replace not found") then "Edit string not found"
+    elif test("has not been read yet|modified since (it was )?read|File has been (unexpectedly )?modified") then "file not read"
+    elif test("No such tool available|is not available in this session") then "tool not available"
+    elif test("Operation not permitted|[Pp]ermission denied|EPERM|EACCES|sandbox") then "sandbox or permission denied"
+    elif test("ENOTFOUND|EAI_AGAIN|getaddrinfo|ETIMEDOUT|network|[Pp]roxy|ERR_PNPM_META_FETCH|fetch failed") then "network"
+    else "other" end;
+  # over developer runs: the number of fix runs of each slice
+  def slice_fixes:
+    group_by([.project, .task, ((.name // "") | sub("-fix[0-9]+$"; ""))])
+    | map(map(select(is_fix)) | length);
+  def per_slice($slices):
+    if $slices == 0 then "-" else (map(select(is_fix)) | length) / $slices | fixed1 end;
+  def runs_usd:
+    if all(.[]; .cost_basis == "sub") then "sub"
+    else any(.[]; .cost_basis == "none") as $approx
+      | map(.cost_usd // 0) | total | marked($approx) end;
 
   [inputs | fromjson? | objects
     | select((.t | type) == "string"
@@ -161,7 +196,8 @@ PROGRAM='
   | ([$runs[].cost_usd // 0] | total) as $workers
   | (any($runs[]; .cost_basis == "none")) as $workers_approx
   | [$runs[] | select(.role == "developer")] as $dev
-  | ($dev | map([.project, .task, ((.name // "") | sub("-fix[0-9]+$"; ""))]) | unique | length) as $slices
+  | ($dev | slice_fixes) as $fixes
+  | ($fixes | length) as $slices
 
   | ["text", "retro: \($since) .. \($until), " +
        (if $project == "" then "all projects"
@@ -180,22 +216,47 @@ PROGRAM='
         (map(.steers // 0) | total),
         (map(.turns // 0) | total),
         (map(.seconds // 0) | total / 60 | fixed1),
-        (if all(.[]; .cost_basis == "sub") then "sub"
-         else any(.[]; .cost_basis == "none") as $approx
-           | map(.cost_usd // 0) | total | marked($approx) end),
+        runs_usd,
         (map(select(.cost_incomplete == true)) | length)]),
-    ["text", "developer slices: \($slices), fix runs per slice: " +
-       (if $slices == 0 then "-" else ($dev | map(select(is_fix)) | length) / $slices | fixed1 end)],
+    ["text", "developer slices: \($slices), fix runs per slice: \($dev | per_slice($slices))"],
+    ["text", "slices by fix runs: 0: \([$fixes[] | select(. == 0)] | length)" +
+       ", 1: \([$fixes[] | select(. == 1)] | length)" +
+       ", 2: \([$fixes[] | select(. == 2)] | length)" +
+       ", 3+: \([$fixes[] | select(. >= 3)] | length)"],
     ["text", ""],
     ["text", "events"],
     (("BLOCKED", "FAILING", "STALLED", "TIMEOUT", "QUESTION", "QUESTION-TIMEOUT", "APPROVAL") as $type
-     | ["text", "\($type) \([$events[] | select(.type == $type)] | length)"]),
+     | [$events[] | select(.type == $type)] as $of
+     | ["text", "\($type) \($of | length)"],
+       (if ($of | length) > 0 and ($type == "QUESTION" or $type == "FAILING") then
+          [$of[] | (.text // "") | tostring
+            | if $type == "QUESTION" then qcause else fcause end] as $causes
+          | (if $type == "QUESTION" then qcauses else fcauses end)[] as $cause
+          | ["text", "  \($cause): \([$causes[] | select(. == $cause)] | length)"]
+        else empty end)),
     ([$events[] | select(.type == "BLOCKED") | (.text // "") | clean
        | sub("PreToolUse:[A-Za-z_]+ hook error: \\[[^]]*\\]: "; "") | .[0:100]
        | sub("\\s+$"; "")]
      | group_by(.) | map({text: .[0], n: length}) | sort_by([-.n, .text]) | .[0:5]
      | if length == 0 then empty
        else ["text", "most frequent BLOCKED:"], (.[] | ["text", "  \(.n)x \(.text)"]) end),
+    (if $project != "" then empty
+     else
+       ["text", ""],
+       ["text", "projects"],
+       ["project", "PROJECT", "RUNS", "SLICES", "FIX/SLICE", "QUESTION", "FAILING", "BLOCKED", "USD"],
+       ($runs | group_by(.project // "") | sort_by([-length, (.[0].project // "")])[]
+        | (.[0].project // "") as $name
+        | [.[] | select(.role == "developer")] as $d
+        | ($d | slice_fixes | length) as $n
+        | [$events[] | select((.project // "") == $name)] as $e
+        | ["project", (if $name == "" then "-" else $name | clean end), length, $n,
+           ($d | per_slice($n)),
+           ([$e[] | select(.type == "QUESTION")] | length),
+           ([$e[] | select(.type == "FAILING")] | length),
+           ([$e[] | select(.type == "BLOCKED")] | length),
+           runs_usd])
+     end),
     ["text", ""],
     ["text", "stages"],
     ["stage", "STAGE", "COUNT", "WORK", "WAIT", "COMMANDER"],
@@ -230,6 +291,10 @@ awk 1 "${files[@]}" |
         IFS=$'\t' read -r a b c d e f g h i j < <(printf '%s\n' "$rest")
         printf '%-40s %5s %6s %11s %4s %6s %6s %8s %9s %15s\n' \
           "$a" "$b" "$c" "$d" "$e" "$f" "$g" "$h" "$i" "$j"
+        ;;
+      project)
+        IFS=$'\t' read -r a b c d e f g h < <(printf '%s\n' "$rest")
+        printf '%-24s %5s %6s %9s %8s %7s %7s %12s\n' "$a" "$b" "$c" "$d" "$e" "$f" "$g" "$h"
         ;;
       stage)
         IFS=$'\t' read -r a b c d e < <(printf '%s\n' "$rest")

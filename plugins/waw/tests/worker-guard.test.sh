@@ -18,6 +18,10 @@ ln -s "$OUT/f" "$SCOPE/f"
 ln -s "$OUT/missing" "$SCOPE/dangling"
 ln -s "$OUT" "$SCOPE/.ship/l"
 ln -s "$OUT" "$RUN/l"
+TASK=$W/task
+mkdir -p "$TASK/agents" "$W/other" "$W/real_task"
+ln -s "$OUT" "$TASK/l"
+ln -s "$W/real_task" "$W/task_link"
 
 run_tool() { # run_tool <role> <tool> <path-or-empty>: sets hrc
   local role=$1 tool=$2 p=$3 key=file_path
@@ -28,7 +32,7 @@ run_tool() { # run_tool <role> <tool> <path-or-empty>: sets hrc
     jq -n --arg t "$tool" '{tool_name: $t, tool_input: {}}' >"$W/in.json"
   fi
   hrc=0
-  (cd "${T_SCOPE:-$SCOPE}" && AGENT_ROLE=$role AGENT_SCOPE=${T_SCOPE:-$SCOPE} AGENT_RUN_DIR=${T_RUN:-$RUN} AGENT_GRANTS=${T_GRANTS:-} bash "$HOOK" <"$W/in.json" >/dev/null 2>"$W/err") || hrc=$?
+  (cd "${T_SCOPE:-$SCOPE}" && AGENT_ROLE=$role AGENT_SCOPE=${T_SCOPE:-$SCOPE} AGENT_RUN_DIR=${T_RUN:-$RUN} AGENT_GRANTS=${T_GRANTS:-} AGENT_TASK_DIR=${T_TASK:-} AGENT_NAME=t bash "$HOOK" <"$W/in.json" >/dev/null 2>"$W/err") || hrc=$?
 }
 run_bash() { # run_bash <command>: sets hrc
   jq -n --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}}' >"$W/in.json"
@@ -71,6 +75,11 @@ case_investigator_ship_only() {
   run_tool investigator Write "$SCOPE/.ship/n.md"; assert_eq "$hrc" 0 "ship file"
   run_tool investigator Write "$SCOPE/src/a"; assert_eq "$hrc" 2 "outside .ship"
   run_tool investigator Write "$SCOPE/.ship/l/x"; assert_eq "$hrc" 2 ".ship symlink out"
+}
+case_verifier_ship_only() {
+  run_tool verifier Write "$SCOPE/.ship/n.md"; assert_eq "$hrc" 0 "ship file"
+  run_tool verifier Write "$SCOPE/src/a"; assert_eq "$hrc" 2 "outside .ship"
+  run_tool verifier Write "$RUN/n.md"; assert_eq "$hrc" 0 "run dir file"
 }
 case_run_dir_scope() {
   run_tool investigator Write "$RUN/n.md"; assert_eq "$hrc" 0 "run dir file"
@@ -170,6 +179,28 @@ EOF' 2>/dev/null; then
 case_existing_git_rules_kept() {
   run_bash 'git push'; assert_eq "$hrc" 2 "git push"
 }
+case_task_dir_tester() {
+  local role
+  for role in tester investigator; do
+    T_TASK=$TASK T_RUN=$TASK/agents run_tool "$role" Write "$TASK/evidence/x.txt"; assert_eq "$hrc" 0 "$role task dir file"
+  done
+  T_TASK=$TASK T_RUN=$TASK/agents run_tool tester Write "$TASK/l/x"; assert_eq "$hrc" 2 "task dir symlink out"
+  T_TASK=$TASK T_RUN=$TASK/agents run_tool tester Write "$W/other/x"; assert_eq "$hrc" 2 "outside the task dir"
+  grep -qF "Scratch files go to $TASK/scratch/t/, not \$TMPDIR or /tmp." "$W/err"; assert_eq "$?" 0 "tester message names the scratch dir"
+}
+case_task_dir_developer() {
+  T_TASK=$TASK dev Write "$TASK/scratch/t/a.mjs" 0
+  T_TASK=$TASK dev Write "/tmp/claude-$(id -u)/x.mjs" 2
+  grep -qF "Scratch files go to $TASK/scratch/t/, not \$TMPDIR or /tmp." "$W/err"; assert_eq "$?" 0 "developer message names the scratch dir"
+}
+case_task_dir_redirected() {
+  T_TASK=$W/task_link run_tool tester Write "$W/task_link/x"
+  assert_eq "$hrc" 2 "task dir is a symlink"
+}
+case_no_task_dir() {
+  T_TASK='' run_tool tester Write "$TASK/evidence/y"
+  assert_eq "$hrc" 2 "no task dir"
+}
 
 case_new_file_inside
 case_existing_file_inside
@@ -182,6 +213,7 @@ case_tilde
 case_relative_path
 case_empty_path_refused
 case_investigator_ship_only
+case_verifier_ship_only
 case_run_dir_scope
 case_quoted_search_argument
 case_direct_and_chained_commands
@@ -196,4 +228,8 @@ case_project_settings_blocked
 case_python_failure_blocks
 case_unreadable_heredoc_blocks
 case_existing_git_rules_kept
+case_task_dir_tester
+case_task_dir_developer
+case_task_dir_redirected
+case_no_task_dir
 printf 'worker-guard.test.sh: all cases passed\n'

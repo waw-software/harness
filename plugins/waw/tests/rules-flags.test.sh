@@ -116,7 +116,8 @@ EOF
 
 case_rules_flags_exist() {
   local out missing n
-  out=$(check_flags "$RULES"/*.md "$PLUGIN"/skills/*/SKILL.md) || fail "check_flags: $out"
+  out=$(check_flags "$RULES"/*.md "$PLUGIN"/reference/*.md "$PLUGIN"/skills/*/SKILL.md) ||
+    fail "check_flags: $out"
   missing=$(printf '%s\n' "$out" | grep '^MISSING ')
   [ -z "$missing" ] || fail "flags that the script header does not document:
 $missing"
@@ -149,10 +150,40 @@ case_cheat_sheet() {
 
 case_roles_edit_rule() {
   local word
-  for word in Edit Write Grep Glob 'sed -i' heredoc python; do
+  for word in Edit Write rg 'sed -i' heredoc python 'there is no Grep or' 'Glob tool' \
+    'After a failed Edit' 'Read the file again'; do
     grep -qF -- "$word" "$SETUP_UNDER_TEST/roles/common.md" ||
       fail "scripts/roles/common.md lacks '$word'"
   done
+}
+
+case_plan_rules() {
+  local schema=$SETUP_UNDER_TEST/schemas/investigator.json file words desc
+  for words in 'search who imports it' 'a first shared slice' 'the existing code it builds on'; do
+    grep -qF -- "$words" "$SETUP_UNDER_TEST/roles/investigator.md" ||
+      fail "scripts/roles/investigator.md lacks '$words'"
+  done
+  desc=$(jq -r '.properties.plan.properties.slices.items.properties.owned_files.description' "$schema")
+  assert_contains "$desc" 'import a changed module' "owned_files description"
+  desc=$(jq -r '.properties.plan.properties.slices.items.properties.interfaces.description' "$schema")
+  assert_contains "$desc" 'file:line' "interfaces description"
+  file=$PLUGIN/skills/ship/SKILL.md
+  grep -qF -- 'import its changed modules' "$file" ||
+    fail "skills/ship/SKILL.md lacks 'import its changed modules'"
+  grep -qF -- 'of each interface' "$RULES/commander.md" ||
+    fail "rules/commander.md lacks 'of each interface'"
+}
+
+case_reference_split() {
+  local ref=$PLUGIN/reference/commander.md heading size
+  [ -f "$ref" ] || fail "reference/commander.md does not exist"
+  for heading in '## Host runs' '## Sandbox' '## After a model update'; do
+    grep -qxF -- "$heading" "$ref" || fail "reference/commander.md lacks the line '$heading'"
+  done
+  grep -qF -- 'reference/commander.md' "$RULES/commander.md" ||
+    fail "rules/commander.md does not name reference/commander.md"
+  size=$(($(wc -c <"$RULES/commander.md")))
+  [ "$size" -le 21000 ] || fail "rules/commander.md is $size bytes, expected at most 21000"
 }
 
 case_detects_unknown_flag
@@ -160,4 +191,6 @@ case_rules_flags_exist
 case_lease_rule
 case_cheat_sheet
 case_roles_edit_rule
-printf 'rules-flags.test.sh: all five cases passed\n'
+case_plan_rules
+case_reference_split
+printf 'rules-flags.test.sh: all seven cases passed\n'

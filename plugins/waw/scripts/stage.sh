@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
 # stage.sh: where the time and the money of a session went.
 #
-#   stage.sh <stage>            mark the start of a stage now (`done` ends the last one)
+#   stage.sh <stage>            mark the start of a stage now (`done` ends the last one and
+#                               prints how a follow-up resumes in a new session)
 #   stage.sh wait [<reason>]    mark that the session now waits for the developer
 #   stage.sh resume             mark that the wait is over (the next mark ends it too)
 #   stage.sh report             print the stages with their time, wait, cost and output
 #                               tokens, then the totals of the session. Works without marks
 #                               too: totals only.
+#   stage.sh handoff-check <file>
+#                               is this handoff file the one recorded at `done`? Compares its
+#                               sha256 with that of the last done record of its path in the
+#                               ledger (which workers cannot write), then prints
+#                               "handoff ok: task <t>, worktree <dir>, branch <b>" (<b> is ?
+#                               outside a git repository). Exit 3: never recorded, or changed
+#                               since. No session and no options.
 #
-# Options of every command, after it, in any order:
+# Options of every other command, after it, in any order:
 #   --task <slug>    the task of the mark; a mark without it takes the task of the mark
 #                    before. report: only the stages of that task, and their totals.
 #   --session <id>   the session; default $CLAUDE_CODE_SESSION_ID (set by Claude Code in
@@ -25,10 +33,12 @@
 # stage (for wait and resume: the stage they are in), reason (wait only), cost_usd_cum, and
 # cost_basis: transcript (every model priced), partial (a model of the transcript has no
 # price, its tokens count as 0; the report shows such a cost as ~$x.xx) or none (no
-# transcript, cost_usd_cum null).
+# transcript, cost_usd_cum null). The record of `done` with a task whose .ship/<task>/handoff.md
+# exists here also has handoff{path (physical), sha256}.
 # The time of a stage is wall-clock time without the marked waits.
 # Exit: 0 done, 2 usage, 3 cannot do it. Portable to macOS /bin/bash 3.2 and Linux bash 4/5.
 set -euo pipefail
+unset CDPATH
 
 # shellcheck source=lib/ledger.sh
 . "$(dirname "$0")/lib/ledger.sh"
@@ -37,13 +47,78 @@ die() {
   printf 'stage.sh: %s\n' "$2" >&2
   exit "$1"
 }
-usage() { die 2 "usage: stage.sh <stage> | wait [<reason>] | resume | report  [--task <slug>] [--session <id>]"; }
+usage() { die 2 "usage: stage.sh <stage> | wait [<reason>] | resume | report  [--task <slug>] [--session <id>] | handoff-check <file>"; }
 is_word() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]]; }
+
+# physical <file>: its path with the directory's links resolved, else as given
+physical() {
+  local d
+  if d=$(cd -- "$(dirname -- "$1")" 2>/dev/null && pwd -P); then
+    printf '%s/%s\n' "${d%/}" "$(basename -- "$1")"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+sha256() {
+  local out
+  if command -v shasum >/dev/null 2>&1; then
+    out=$(shasum -a 256 <"$1") || return 1
+  else
+    out=$(sha256sum <"$1") || return 1
+  fi
+  printf '%s\n' "${out%% *}"
+}
+
+handoff_check() { # handoff_check <file>
+  local path ledger f files=() record='' task want have='' dir branch
+  command -v jq >/dev/null 2>&1 || die 3 "jq not found"
+  path=$(physical "$1")
+  ledger=$(ledger_file)
+  [ ! -f "$ledger" ] || files+=("$ledger")
+  for f in "$(dirname "$ledger")"/ledger.d/*; do
+    [ ! -f "$f" ] || files+=("$f")
+  done
+  if [ ${#files[@]} -gt 0 ]; then
+    # by time, not by file: a record in ledger.d/ may be older than the last of the ledger
+    record=$(jq -R -r -n --arg path "$path" '
+      def epoch:
+        (.[0:19] + "Z" | fromdateiso8601) as $local
+        | (capture("(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2})$") // {s: "+", h: "00", m: "00"}) as $z
+        | $local - (if $z.s == "-" then -1 else 1 end) * (($z.h | tonumber) * 3600 + ($z.m | tonumber) * 60);
+      [inputs | fromjson? | objects
+        | select(.kind == "stage" and .stage == "done" and .handoff.path? == $path)]
+      | sort_by(.t | epoch) | last // empty
+      | "\(.task)\t\(.handoff.sha256)"' "${files[@]}") || die 3 "cannot read $ledger"
+  fi
+  if [ -z "$record" ]; then
+    printf 'handoff-check: no done record for %s\n' "$path" >&2
+    exit 3
+  fi
+  IFS=$'\t' read -r task want <<<"$record"
+  [ ! -f "$path" ] || have=$(sha256 "$path") || have=''
+  if [ "$have" != "$want" ]; then
+    printf 'handoff-check: %s changed after stage.sh done\n' "$path" >&2
+    exit 3
+  fi
+  dir=${path%"/.ship/$task/handoff.md"}
+  if [ "$dir" = "$path" ]; then
+    printf 'handoff-check: %s is not <worktree>/.ship/%s/handoff.md\n' "$path" "$task" >&2
+    exit 3
+  fi
+  branch=$(git -c core.fsmonitor=false -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null) || branch='?'
+  printf 'handoff ok: task %s, worktree %s, branch %s\n' "$task" "$dir" "$branch"
+}
 
 [ $# -ge 1 ] || usage
 cmd=$1
 shift
 is_word "$cmd" || usage
+if [ "$cmd" = handoff-check ]; then
+  [ $# -eq 1 ] && [ -n "$1" ] || usage
+  handoff_check "$1"
+  exit 0
+fi
 sid=${CLAUDE_CODE_SESSION_ID:-}
 task='' reason=''
 while [ $# -gt 0 ]; do
@@ -149,12 +224,30 @@ if [ "$cmd" != report ]; then
   mkdir -p "$state" || die 3 "cannot create $state"
   printf '%s\t%s\t%s\t%s\t%s\n' "$now" "$name" "$cost" \
     "$(snap_field .cost.total_api_duration_ms)" "$task" >>"$marks" || die 3 "cannot write $marks"
-  ledger_append "$(jq -n -c --arg kind "$kind" --arg t "$(ledger_now)" --arg session "$sid" \
+  handoff='' hpath='' hsha=''
+  if [ "$cmd" = done ] && [ -n "$task" ]; then
+    handoff=$(pwd -P)/.ship/$task/handoff.md
+    if [ -f "$handoff" ]; then
+      hpath=$(physical "$handoff")
+      hsha=$(sha256 "$handoff") || hpath=''
+    fi
+  fi
+  ledger_append "$(jq -n -c --arg hpath "$hpath" --arg hsha "$hsha" --arg kind "$kind" --arg t "$(ledger_now)" --arg session "$sid" \
     --arg project "$(ledger_project "$PWD")" --arg task "$task" --arg stage "$stage" \
     --arg reason "$reason" --argjson cost "${cost:-null}" --arg basis "$basis" '
     def opt: if . == "" then null else . end;
     {v: 1, kind: $kind, t: $t, session: $session, project: $project, task: ($task | opt),
-     stage: ($stage | opt), reason: ($reason | opt), cost_usd_cum: $cost, cost_basis: $basis}')"
+     stage: ($stage | opt), reason: ($reason | opt), cost_usd_cum: $cost, cost_basis: $basis}
+    + (if $hpath == "" then {} else {handoff: {path: $hpath, sha256: $hsha}} end)')"
+  if [ -n "$handoff" ]; then
+    if [ -f "$handoff" ]; then
+      printf 'done: follow-up on %s (PR comments, CI, changes) costs least in a new session: there, run /ship resume %s\n' \
+        "$task" "$handoff"
+    else
+      printf 'done: write .ship/%s/handoff.md (ship skill, Deliver), then follow-up runs in a new session: /ship resume %s\n' \
+        "$task" "$handoff"
+    fi
+  fi
   exit 0
 fi
 

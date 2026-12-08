@@ -174,6 +174,121 @@ case_usage_errors() {
   [ ! -e "$STATE/stages-S1.tsv" ] || fail "a refused call wrote a mark"
 }
 
+# done_in <dir> <command...>: the output of stage.sh run from that directory
+done_in() {
+  local dir=$1
+  shift
+  (cd "$dir" && "$STAGE" "$@" --session S1)
+}
+
+case_done_hint_with_handoff() {
+  reset
+  rm -rf "$TEST_ROOT/w"
+  mkdir -p "$TEST_ROOT/w/.ship/t1"
+  : >"$TEST_ROOT/w/.ship/t1/handoff.md"
+  local out path
+  path=$(cd "$TEST_ROOT/w" && pwd -P)/.ship/t1/handoff.md
+  out=$(done_in "$TEST_ROOT/w" done --task t1) || fail "done: $?"
+  assert_eq "$out" "done: follow-up on t1 (PR comments, CI, changes) costs least in a new session: there, run /ship resume $path" \
+    "hint with a handoff"
+}
+
+case_done_hint_without_handoff() {
+  reset
+  rm -rf "$TEST_ROOT/w"
+  mkdir -p "$TEST_ROOT/w"
+  local out path
+  path=$(cd "$TEST_ROOT/w" && pwd -P)/.ship/t1/handoff.md
+  out=$(done_in "$TEST_ROOT/w" done --task t1) || fail "done: $?"
+  assert_eq "$out" "done: write .ship/t1/handoff.md (ship skill, Deliver), then follow-up runs in a new session: /ship resume $path" \
+    "hint without a handoff"
+}
+
+case_mark_prints_nothing() {
+  reset
+  rm -rf "$TEST_ROOT/w"
+  mkdir -p "$TEST_ROOT/w"
+  local out
+  out=$(done_in "$TEST_ROOT/w" verify --task t1) || fail "verify: $?"
+  assert_eq "$out" '' "a mark prints nothing"
+  reset
+  out=$(done_in "$TEST_ROOT/w" done) || fail "done without a task: $?"
+  assert_eq "$out" '' "done without a task prints nothing"
+}
+
+# handoff_fixture: a git worktree on branch feat-x with a handoff of t1, marked done by S1
+handoff_fixture() {
+  reset
+  rm -rf "$TEST_ROOT/w"
+  mkdir -p "$TEST_ROOT/w/.ship/t1"
+  git -C "$TEST_ROOT/w" init -q
+  git -C "$TEST_ROOT/w" checkout -q -b feat-x
+  git -C "$TEST_ROOT/w" commit -q --allow-empty -m one
+  printf '# Handoff: t1\n' >"$TEST_ROOT/w/.ship/t1/handoff.md"
+  WDIR=$(cd "$TEST_ROOT/w" && pwd -P)
+  HANDOFF=$WDIR/.ship/t1/handoff.md
+  done_in "$TEST_ROOT/w" done --task t1 >/dev/null || fail "done: $?"
+}
+
+# check_handoff <file>: from another session; the output in OUT, the exit code in RC
+check_handoff() {
+  RC=0
+  OUT=$(CLAUDE_CODE_SESSION_ID=S2 "$STAGE" handoff-check "$1" 2>&1) || RC=$?
+}
+
+case_done_records_sha() {
+  handoff_fixture
+  assert_eq "$(ledger_q '.[-1] | [.kind, .stage, .handoff.path]')" "[\"stage\",\"done\",\"$HANDOFF\"]" "done record"
+  assert_eq "$(ledger_q '.[-1].handoff.sha256 | test("^[0-9a-f]{64}$")')" true "sha256"
+  done_in "$TEST_ROOT/w" verify --task t1 || fail "verify: $?"
+  assert_eq "$(ledger_q '.[-1] | has("handoff")')" false "only done records the handoff"
+}
+
+case_handoff_check_ok() {
+  handoff_fixture
+  check_handoff "$HANDOFF"
+  assert_eq "$RC" 0 "exit ($OUT)"
+  assert_eq "$OUT" "handoff ok: task t1, worktree $WDIR, branch feat-x" "ok line"
+  # a relative path through a link; the record spilled to ledger.d/
+  ln -sfn "$WDIR" "$TEST_ROOT/link"
+  mkdir -p "$STATE/ledger.d"
+  mv "$LEDGER" "$STATE/ledger.d/spill"
+  check_handoff link/.ship/t1/handoff.md
+  assert_eq "$RC" 0 "exit through a link ($OUT)"
+  assert_contains "$OUT" 'handoff ok: task t1'
+}
+
+case_handoff_check_changed() {
+  handoff_fixture
+  printf 'Next: something else\n' >>"$HANDOFF"
+  check_handoff "$HANDOFF"
+  assert_eq "$RC" 3 "exit ($OUT)"
+  assert_eq "$OUT" "handoff-check: $HANDOFF changed after stage.sh done" "changed"
+  # the last done record wins
+  done_in "$TEST_ROOT/w" done --task t1 >/dev/null || fail "done again: $?"
+  check_handoff "$HANDOFF"
+  assert_eq "$RC" 0 "exit after a new done ($OUT)"
+  rm "$HANDOFF"
+  check_handoff "$HANDOFF"
+  assert_eq "$RC" 3 "a removed file ($OUT)"
+  assert_contains "$OUT" 'changed after'
+}
+
+case_handoff_check_unknown() {
+  handoff_fixture
+  mkdir -p "$TEST_ROOT/w/.ship/t2"
+  cp "$HANDOFF" "$TEST_ROOT/w/.ship/t2/handoff.md"
+  check_handoff "$WDIR/.ship/t2/handoff.md"
+  assert_eq "$RC" 3 "exit ($OUT)"
+  assert_eq "$OUT" "handoff-check: no done record for $WDIR/.ship/t2/handoff.md" "unknown"
+  rm "$LEDGER"
+  check_handoff "$HANDOFF"
+  assert_eq "$RC" 3 "no ledger ($OUT)"
+  assert_contains "$OUT" 'no done record'
+  assert_exit 2 "$STAGE" handoff-check 2>/dev/null
+  assert_exit 2 "$STAGE" handoff-check a b 2>/dev/null
+}
+
 case_snapshot_conflict
 case_cache_tiers
 case_unpriced_model
@@ -184,4 +299,11 @@ case_two_tasks_report
 case_ledger_records
 case_state_dir_override
 case_usage_errors
+case_done_hint_with_handoff
+case_done_hint_without_handoff
+case_mark_prints_nothing
+case_done_records_sha
+case_handoff_check_ok
+case_handoff_check_changed
+case_handoff_check_unknown
 printf 'stage.test.sh: all cases passed\n'

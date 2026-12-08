@@ -9,7 +9,9 @@
 #                budget_of the role)
 #                [--grant <glob>]... [--quiet]
 #       Runs the worker headless in --cwd (default: the current directory) with the brief as
-#       its prompt, and waits for it. Roles: investigator, developer, reviewer, tester.
+#       its prompt, and waits for it. Roles: investigator, developer, reviewer, tester,
+#       verifier. The verifier's process starts in its task dir (<x>/.ship/<slug>, else the run
+#       dir), not in --cwd, which it reads and cannot write.
 #       --resume continues an earlier worker session (its context is kept) with the brief as
 #       the next message: use it to send fixes back to the same worker. Give a new --name.
 #       --allow-install lets this worker run package installs (pnpm install, add, ...), which
@@ -37,9 +39,12 @@
 #         run                 at the end: status, turns, seconds, steers, segments, results,
 #                             tokens, and cost_usd priced from this run's own usage (cache
 #                             tiers included; cost_basis tokens, sub for Codex, none without a
-#                             price); cost_cc is the last total_cost_usd. A run ended by
+#                             price); cost_cc is the last total_cost_usd. tokens and cost_usd
+#                             come from each segment's result, or, for a segment a steer or
+#                             stop ended before its result, from its answers. A run ended by
 #                             INT or TERM: status interrupted. cost_incomplete: a segment gave
-#                             no result, or the run was interrupted.
+#                             neither (its tokens are unknown), or the run was interrupted;
+#                             never for sub.
 #       While the worker runs, prints one line per step it takes ("[name 1m05s] Bash pnpm
 #       test", "[name 1m20s] says: ...") and each event ("[name] !! QUESTION ..."), unless
 #       --quiet; at the end, always one last line:
@@ -62,7 +67,8 @@
 #   agent.sh events <run dir>
 #                            follow events.log of a run directory: prints the open questions,
 #                            then each new event; exits when no worker of that directory has
-#                            run for a while. For the Monitor tool.
+#                            run for AGENT_EVENTS_IDLE seconds (default 900), or within 2
+#                            minutes when none ran. For the Monitor tool.
 #   agent.sh questions [<run dir>]
 #                            the open questions of running workers
 #
@@ -76,6 +82,11 @@
 #   agent.sh report <dir>    sum runs.tsv of a run directory per role and model, with the fix
 #                            runs (names ending in -fix<n>) and steering messages, and the fix
 #                            runs per developer slice
+#   agent.sh check <run dir> <name> [--cwd <dir>]
+#                            what a finished worker delivered, in ~20 lines: its report's
+#                            status, failed commands, concerns and out-of-scope needs, the
+#                            files its brief owns against the worktree's changes, and the
+#                            diff --stat of its owned files. It never says "ok": read the diff.
 #   agent.sh sandbox-check   exit 0 when workers start inside the OS sandbox (the precondition
 #                            of /auto-pilot), 3 with the reason otherwise
 #
@@ -84,11 +95,13 @@
 # admission until its worker has exited, steering included. A run queues until a slot frees;
 # after AGENT_SLOT_WAIT_SECONDS (default 600) it reports slot-timeout and exits 7. Slots are
 # kept by slots.py; attack.sh claims none.
+# AGENT_EVENTS_IDLE (default 900): the whole seconds without a worker that end agent.sh events.
 #
 # Home: WAW_HOME, default ${CLAUDE_CONFIG_DIR:-~/.claude}/waw (config,
 # prices.tsv, state/, workers/<route>/). Written by the plugin's /configure.
 # Model per role: AGENT_<ROLE>_MODEL in $WAW_CONFIG, else $WAW_HOME/config,
 # else ${XDG_CONFIG_HOME:-~/.config}/agentic-setup/config (KEY="value" lines, never sourced).
+# The verifier without AGENT_VERIFIER_MODEL or AGENT_VERIFIER_ROUTE takes the investigator's.
 # Route per role: AGENT_<ROLE>_ROUTE, else WORKER_ROUTE, else nexos. A route is a Claude Code
 # config dir (CLAUDE_CONFIG_DIR of the worker): $WAW_HOME/workers/<route>, whose
 # settings.json holds the base URL and the apiKeyHelper (route anthropic: none, its own login).
@@ -114,7 +127,7 @@
 # commands, allowed_of), no MCP servers, no sub-agents, no web tools, CLAUDE_CHECKS=off for
 # all roles but developer, a 10-minute default Bash timeout (ask.sh waits that long), and two
 # PreToolUse hooks given with --settings: hooks/worker-guard.sh (scope, git, installs; it
-# reads AGENT_ROLE, AGENT_SCOPE, AGENT_RUN_DIR, AGENT_ALLOW_INSTALL) and
+# reads AGENT_ROLE, AGENT_SCOPE, AGENT_RUN_DIR, AGENT_TASK_DIR, AGENT_ALLOW_INSTALL) and
 # hooks/guard-push.sh (merges, force pushes, the default branch). The same --settings
 # put every Bash command of the worker in Claude Code's OS sandbox (worker_settings): the
 # hooks match command text and stop accidents; the sandbox is the isolation, which is also why
@@ -123,7 +136,10 @@
 # GIT_CONFIG_GLOBAL (lib/worker.gitconfig), a private XDG_STATE_HOME,
 # ~/.local/state/waw/s.XXXXXX per run (short: watchman's socket path must stay under 104
 # bytes; the root is outside every write list, only the run's watchman/ in it is writable),
-# and WATCHMAN_NO_SPAWN=1, in place of the commander's own values. A run exits 2 when --cwd or
+# and WATCHMAN_NO_SPAWN=1, and, without --allow-install, NPM_CONFIG_USERCONFIG=<state dir>/npmrc
+# (empty), so npm and pnpm do not try to read the denied ~/.npmrc, in place of the commander's
+# own values. AGENT_TASK_DIR is the run's task dir (<x>/.ship/<slug> of a run dir
+# <x>/.ship/<slug>/agents, else the run dir), writable in the sandbox. A run exits 2 when --cwd or
 # --out contains ~/.local/state, is it or is inside it. The state dir names its run's pid in
 # .owner; a later run removes it after a day only when that process is gone. The report is
 # staged as ~/.local/state/waw/r.XXXXXX and renamed onto <name>.result.json, so a link planted
@@ -140,7 +156,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib/ledger.sh"
 # set by a run once its worker may start; empty means nothing goes to the ledger
 RUN_ID=''
-ROLES="investigator developer reviewer tester"
+ROLES="investigator developer reviewer tester verifier"
 AS_HOME=${WAW_HOME:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/waw}
 # One spelling: a worker's CLAUDE_CONFIG_DIR is built from it, and Claude Code keys the route's
 # login on the exact path (".../anthropic/" or "a//b" looks logged out).
@@ -162,7 +178,8 @@ command -v jq >/dev/null 2>&1 || die 3 "jq not found"
 CFG_NEXOS_CONFIG_DIR="" CFG_WORKER_ROUTE="" CFG_AGENT_WORKER_ENV=""
 CFG_AGENT_INVESTIGATOR_MODEL="" CFG_AGENT_DEVELOPER_MODEL="" CFG_AGENT_REVIEWER_MODEL="" CFG_AGENT_TESTER_MODEL=""
 CFG_AGENT_INVESTIGATOR_ROUTE="" CFG_AGENT_DEVELOPER_ROUTE="" CFG_AGENT_REVIEWER_ROUTE="" CFG_AGENT_TESTER_ROUTE=""
-for _r in INVESTIGATOR DEVELOPER REVIEWER TESTER; do
+CFG_AGENT_VERIFIER_MODEL="" CFG_AGENT_VERIFIER_ROUTE=""
+for _r in INVESTIGATOR DEVELOPER REVIEWER TESTER VERIFIER; do
   for _k in FALLBACK_ROUTE FALLBACK_MODEL EFFORT; do eval "CFG_AGENT_${_r}_${_k}=''"; done
 done
 unset _r _k
@@ -175,7 +192,7 @@ fi
 if [ -f "$cfg" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    if [[ $line =~ ^[[:space:]]*(NEXOS_CONFIG_DIR|WORKER_ROUTE|AGENT_WORKER_ENV|AGENT_(INVESTIGATOR|DEVELOPER|REVIEWER|TESTER)_(MODEL|ROUTE|FALLBACK_ROUTE|FALLBACK_MODEL|EFFORT))=\"([^\"]*)\"[[:space:]]*$ ]]; then
+    if [[ $line =~ ^[[:space:]]*(NEXOS_CONFIG_DIR|WORKER_ROUTE|AGENT_WORKER_ENV|AGENT_(INVESTIGATOR|DEVELOPER|REVIEWER|TESTER|VERIFIER)_(MODEL|ROUTE|FALLBACK_ROUTE|FALLBACK_MODEL|EFFORT))=\"([^\"]*)\"[[:space:]]*$ ]]; then
       # shellcheck disable=SC2034 # read by the eval
       val=${BASH_REMATCH[4]}
       eval "CFG_${BASH_REMATCH[1]}=\$val"
@@ -192,6 +209,7 @@ model_of() {
     developer) printf '%s' "$CFG_AGENT_DEVELOPER_MODEL" ;;
     reviewer) printf '%s' "$CFG_AGENT_REVIEWER_MODEL" ;;
     tester) printf '%s' "$CFG_AGENT_TESTER_MODEL" ;;
+    verifier) printf '%s' "${CFG_AGENT_VERIFIER_MODEL:-$CFG_AGENT_INVESTIGATOR_MODEL}" ;;
   esac
 }
 
@@ -203,6 +221,7 @@ route_of() {
     developer) r=$CFG_AGENT_DEVELOPER_ROUTE ;;
     reviewer) r=$CFG_AGENT_REVIEWER_ROUTE ;;
     tester) r=$CFG_AGENT_TESTER_ROUTE ;;
+    verifier) r=${CFG_AGENT_VERIFIER_ROUTE:-$CFG_AGENT_INVESTIGATOR_ROUTE} ;;
   esac
   printf '%s' "${r:-${CFG_WORKER_ROUTE:-nexos}}"
 }
@@ -228,8 +247,8 @@ route_dir() {
   printf '%s' "$AS_HOME/workers/$1"
 }
 
-# Tools a role must not have. Write stays for investigator and tester: the guard hook limits
-# it to the run files (.ship/). Web tools and MCP do not work through the proxy reliably,
+# Tools a role must not have. Write stays for investigator, tester and verifier: the guard
+# hook limits it to the run files (.ship/). Web tools and MCP do not work through the proxy reliably,
 # and gathering outside information is the commander's job.
 denied_of() {
   case $1 in
@@ -237,6 +256,7 @@ denied_of() {
     reviewer) printf '%s' "Edit Write NotebookEdit Agent WebSearch WebFetch" ;;
     developer) printf '%s' "NotebookEdit Agent WebSearch WebFetch" ;;
     tester) printf '%s' "Edit NotebookEdit Agent WebSearch WebFetch" ;;
+    verifier) printf '%s' "Edit NotebookEdit Agent WebSearch WebFetch" ;;
   esac
 }
 
@@ -244,8 +264,8 @@ denied_of() {
 # permissions.disableBypassPermissionsMode): the worker then runs in acceptEdits mode (edits
 # inside --cwd need no approval) with these rules. Anything else is refused, headless; the
 # project's own deny and ask rules still win (an ask is a refusal without a person).
-allowed_of() {
-  local read="Read Grep Glob Skill TodoWrite
+allowed_of() { # allowed_of <role> <worktree>
+  local read="Read Skill TodoWrite
 Bash(cat:*) Bash(head:*) Bash(tail:*) Bash(sed -n:*) Bash(less:*) Bash(find:*) Bash(ls:*) Bash(tree:*)
 Bash(wc:*) Bash(sort:*) Bash(uniq:*) Bash(cut:*) Bash(tr:*) Bash(awk:*) Bash(jq:*) Bash(diff:*) Bash(cmp:*)
 Bash(file:*) Bash(stat:*) Bash(du:*) Bash(pwd) Bash(echo:*) Bash(printf:*) Bash(test:*) Bash(true) Bash(date:*)
@@ -259,6 +279,11 @@ Bash(timeout:*) Bash(sleep:*)
 Bash($HERE/ask.sh:*)"
   case $1 in
     investigator) printf '%s\n%s' "$read" "Write Bash(mkdir -p:*)" ;;
+    # it runs in its task dir, so it reads the worktree's git with -C
+    verifier)
+      printf '%s\n%s' "$read" "Write Bash(mkdir -p:*) Bash(git -C $2 diff:*) Bash(git -C $2 log:*)
+Bash(git -C $2 show:*) Bash(git -C $2 status:*)"
+      ;;
     reviewer) printf '%s' "$read" ;;
     developer) printf '%s\n%s' "$read" "Edit Write MultiEdit Bash(mkdir -p:*) Bash(touch:*)" ;;
     tester)
@@ -321,6 +346,18 @@ push_guard=${AGENT_PUSH_GUARD:-$HERE/hooks/guard-push.sh}
 
 # tilde <path>: the path with $HOME written as ~ (the form sandbox and permission rules take).
 tilde() { case $1 in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
+
+# task_dir_of <run dir>: the task's run directory, <x>/.ship/<slug>, when the run dir is
+# <x>/.ship/<slug>/agents; else the run dir itself.
+task_dir_of() {
+  local p=${1%/} parent
+  parent=$(dirname "$p")
+  if [ "$(basename "$p")" = agents ] && [ "$(basename "$(dirname "$parent")")" = .ship ]; then
+    printf '%s' "$parent"
+  else
+    printf '%s' "$p"
+  fi
+}
 
 # What a worker never reads: keys, tokens, the route configs (gateway URLs, key helpers, logins),
 # the other agents' logins. Denied to its Bash (the sandbox) and to its Read tool (permission
@@ -387,13 +424,21 @@ registry_hosts() {
   grep -hoE 'https?://[^/:" ]+' "$1/.npmrc" "$HOME/.npmrc" 2>/dev/null | sed 's#^.*//##' | sort -u
 }
 
+# rebase_denies <dir>: the JSON of `codex-policy.mjs read-denies` on stdin, with the globs that
+# are relative to the project (":workspace_roots") rewritten as paths under <dir>.
+rebase_denies() {
+  jq -c --arg d "$1" '. + ((.[":workspace_roots"] // {}) | with_entries(.key = "\($d)/\(.key)"))
+    | del(.[":workspace_roots"])'
+}
+
 # worker_settings <role> <dir> <run dir> <allow_install 0|1> [<state dir>]: the --settings JSON
 # of a worker (sandbox-check gives no state dir).
 #   hooks        worker-guard.sh and guard-push.sh before Bash, Edit and Write calls;
 #   permissions  Read denied on SECRET_PATHS;
 #   sandbox      Claude Code's OS sandbox (Seatbelt on macOS) around every Bash command and
-#                its children: writes only in <dir>, <run dir>, the per-user temp dir and the
-#                tool caches; reads none of SECRET_PATHS; no network host (an install worker:
+#                its children: writes only in <dir>, <run dir>, its task dir (task_dir_of), the
+#                per-user temp dir and the tool caches (a verifier: not in <dir>); reads none of
+#                SECRET_PATHS; no network host (an install worker:
 #                its package registries, and the pnpm 12 store operation lock, which pnpm
 #                keeps in /tmp/pnpm-store-operation-locks-<uid>), localhost allowed (tests start servers); no
 #                unsandboxed retry, and no worker without the sandbox. Watchman gets a private
@@ -405,8 +450,9 @@ registry_hosts() {
 # AGENT_SANDBOX=off leaves the sandbox out, for debugging only: sandbox-check (and so
 # /auto-pilot) refuses then.
 worker_settings() {
-  local role=$1 wdir=$2 wout=$3 install=$4 state=${5:-} p hosts=()
+  local role=$1 wdir=$2 wout=$3 install=$4 state=${5:-} p hosts=() t
   local secrets=()
+  t=$(task_dir_of "$wout")
   for p in "${SECRET_PATHS[@]}"; do
     if [ "$install" = 1 ] && [ "$p" = "~/.npmrc" ]; then continue; fi
     secrets+=("$p")
@@ -416,9 +462,18 @@ worker_settings() {
     hosts=(registry.npmjs.org)
     while IFS= read -r p; do [ -z "$p" ] || hosts+=("$p"); done < <(registry_hosts "$wdir")
   fi
+  # The verifier does not write <dir>: it is in no write list, and the verifier runs in its task
+  # dir, so the sandbox's write grant of the cwd covers only that. The project's settings do
+  # not load from there either: its Read denies are given here, as paths under <dir>.
+  if [ "$role" = verifier ]; then
+    local project
+    project=$(node "$HERE/codex-policy.mjs" read-denies "$wdir" | rebase_denies "$wdir" | jq -r 'keys[]') ||
+      die 3 "could not read the project's permission rules"
+    while IFS= read -r p; do [ -z "$p" ] || secrets+=("$p"); done <<<"$project"
+  fi
   jq -nc --arg g "$guard" --arg pg "$push_guard" --arg d "$wdir" --arg o "$wout" \
     --arg role "$role" --arg install "$install" --arg sb "${AGENT_SANDBOX:-on}" \
-    --arg hosts "${hosts[*]:-}" --arg uid "$(id -u)" --arg state "$state" '
+    --arg hosts "${hosts[*]:-}" --arg uid "$(id -u)" --arg state "$state" --arg t "$t" '
     ($ARGS.positional) as $sec
     | {hooks: {PreToolUse: [
         {matcher: "Bash", hooks: [{type: "command", command: $g}, {type: "command", command: $pg}]},
@@ -428,7 +483,8 @@ worker_settings() {
     | if $sb == "off" then . else .sandbox = ({
         enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false,
         filesystem: {
-          allowWrite: ([$d, $o, "~/Library/Caches", "~/.cache"]
+          allowWrite: ((if $role == "verifier" then [] else [$d] end) + [$o]
+            + (if $t == $o then [] else [$t] end) + ["~/Library/Caches", "~/.cache"]
             + (if $state == "" then [] else ["\($state)/watchman"] end)
             + (if $install == "1" then ["~/Library/pnpm", "~/.pnpm-store", "~/.npm",
                  "/private/tmp/pnpm-store-operation-locks-\($uid)"] else [] end)),
@@ -496,7 +552,7 @@ toml_table() { toml_value; }
 # -c options of one Codex worker run, one per line (key=value): the sandbox's filesystem and
 # network, the environment of its shell, the role prompt and the effort.
 codex_run_config() {
-  local role=$1 wdir=$2 wout=$3 install=$4 extra=$5 p hosts=() effort
+  local role=$1 wdir=$2 wout=$3 install=$4 extra=$5 p hosts=() effort t
   local secrets=("~/.agents/skills")
   for p in "${SECRET_PATHS[@]}"; do
     if [ "$install" = 1 ] && [ "$p" = "~/.npmrc" ]; then continue; fi
@@ -508,10 +564,13 @@ codex_run_config() {
     hosts=(registry.npmjs.org)
     while IFS= read -r p; do [ -z "$p" ] || hosts+=("$p"); done < <(registry_hosts "$wdir")
   fi
-  printf 'permissions.worker.filesystem=%s\n' "$(jq -nc --arg o "$wout" --arg install "$install" --arg uid "$(id -u)" --argjson extra "$extra" \
+  t=$(task_dir_of "$wout")
+  # a verifier's workspace root is its task dir (its cwd): the project's denies stay on <dir>
+  [ "$role" != verifier ] || extra=$(printf '%s' "$extra" | rebase_denies "$wdir")
+  printf 'permissions.worker.filesystem=%s\n' "$(jq -nc --arg o "$wout" --arg t "$t" --arg install "$install" --arg uid "$(id -u)" --argjson extra "$extra" \
     --arg state "$WORKER_STATE_HOME" '
     ($ARGS.positional | map({(.): "deny"}) | add // {}) as $deny
-    | {":root": "read", ":tmpdir": "write", ($o): "write", "~/Library/Caches": "write", "~/.cache": "write",
+    | {":root": "read", ":tmpdir": "write", ($o): "write", ($t): "write", "~/Library/Caches": "write", "~/.cache": "write",
        "\($state)/watchman": "write"}
       + (if $install == "1" then {"~/Library/pnpm": "write", "~/.pnpm-store": "write", "~/.npm": "write",
            "/private/tmp/pnpm-store-operation-locks-\($uid)": "write"} else {} end)
@@ -521,9 +580,10 @@ codex_run_config() {
     {enabled: true, allow_local_binding: true}
     + (($hosts | split(" ") | map(select(. != ""))) as $h | if ($h | length) > 0 then {domains: ($h | map({(.): "allow"}) | add)} else {} end)' | toml_table)"
   printf 'shell_environment_policy=%s\n' "$(jq -nc --arg n "$AGENT_NAME_V" --arg r "$role" --arg s "$wdir" --arg o "$wout" --arg e "$wout/events.log" \
-    --arg g "$WORKER_GITCONFIG" --arg x "$WORKER_STATE_HOME" '
-    {inherit: "core", set: {AGENT_NAME: $n, AGENT_ROLE: $r, AGENT_SCOPE: $s, AGENT_RUN_DIR: $o, AGENT_EVENTS: $e,
-      GIT_CONFIG_GLOBAL: $g, XDG_STATE_HOME: $x, WATCHMAN_NO_SPAWN: "1"}}' | toml_table)"
+    --arg g "$WORKER_GITCONFIG" --arg x "$WORKER_STATE_HOME" --arg install "$install" --arg t "$t" '
+    {inherit: "core", set: ({AGENT_NAME: $n, AGENT_ROLE: $r, AGENT_SCOPE: $s, AGENT_RUN_DIR: $o, AGENT_EVENTS: $e,
+      AGENT_TASK_DIR: $t, GIT_CONFIG_GLOBAL: $g, XDG_STATE_HOME: $x, WATCHMAN_NO_SPAWN: "1"}
+      + (if $install == "1" then {} else {NPM_CONFIG_USERCONFIG: "\($x)/npmrc"} end))}' | toml_table)"
   # The developer's own skills (~/.agents/skills) stay out; the project's (.agents/skills) and the
   # route's ($CODEX_HOME/skills) are the worker's, as a Claude worker has its project's and its
   # route's. Codex has no switch for that one place, so each of its skills is turned off.
@@ -595,11 +655,12 @@ forward_events() {
     }')
 }
 
-# run_usage: this run's turns, tokens and cost as JSON, from its own result lines: their usage
-# is per run, their total_cost_usd is cumulative over the session, so only the last one is
-# kept (cost_cc). The 1h share of the cache writes is told per segment (SEG_AT: the log's line
-# count at each segment's start), for the segments with a result: from the result's
-# cache_creation, else from that segment's answers (the last line of each message id), else it
+# run_usage: this run's turns, tokens and cost as JSON. turns and results come from its own
+# result lines; their total_cost_usd is cumulative over the session, so only the last one is
+# kept (cost_cc). Tokens are told per segment (SEG_AT: the log's line count at each segment's
+# start): from the segment's results, else (a steer or stop ended it) from its answers (the
+# last line of each message id); unpriced counts the segments with neither. The 1h share of
+# the cache writes: from the result's cache_creation, else from that segment's answers, else it
 # is all 5m. A model configured as an alias is priced as the claude-* id its answers name.
 run_usage() {
   local priced=$model id
@@ -614,26 +675,31 @@ run_usage() {
     def total(f): map(f // 0) | add // 0;
     def parsed: [.[] | fromjson? | objects];
     def results: [.[] | select(.type == "result")];
-    # the 1h cache writes of one segment, from its lines
-    def segment_1h: results as $r
+    # the usage of one segment, from its lines
+    def segment: results as $r
       | (reduce (.[] | select(.type == "assistant" and .message.id != null and .message.usage != null))
            as $a ({}; .[$a.message.id] = $a.message.usage) | [.[]]) as $answers
-      | ($r | total(.usage.cache_creation_input_tokens)) as $cw
-      | if ($r | length) == 0 then 0
-        elif any($r[]; .usage.cache_creation != null)
-        then $r | total(.usage.cache_creation.ephemeral_1h_input_tokens)
-        else $answers | total(.cache_creation.ephemeral_1h_input_tokens) end
-      | if . > $cw then $cw else . end;
+      | (if ($r | length) > 0 then [$r[] | .usage] else $answers end) as $u
+      | ($u | total(.cache_creation_input_tokens)) as $cw
+      | (if any($r[]; .usage.cache_creation != null)
+         then $r | total(.usage.cache_creation.ephemeral_1h_input_tokens)
+         else $answers | total(.cache_creation.ephemeral_1h_input_tokens) end) as $h
+      | {uncached_in: ($u | total(.input_tokens)),
+         cache_read: ($u | total(.cache_read_input_tokens)),
+         cache_write: $cw, cache_write_1h: (if $h > $cw then $cw else $h end),
+         out: ($u | total(.output_tokens)),
+         unpriced: (if ($u | length) == 0 then 1 else 0 end)};
     [inputs] as $raw
     | ([$at | split(" ")[] | select(. != "") | tonumber] | if . == [] then [0] else . end) as $s
     | ($raw | parsed | results) as $r
-    | ($r | total(.usage.cache_creation_input_tokens)) as $cw
-    | ([range($s | length) as $i | $raw[$s[$i]:($s[$i + 1] // ($raw | length))]
-        | parsed | segment_1h] | add // 0) as $cw1h
-    | {uncached_in: ($r | total(.usage.input_tokens)),
-       cache_read: ($r | total(.usage.cache_read_input_tokens)),
+    | [range($s | length) as $i | $raw[$s[$i]:($s[$i + 1] // ($raw | length))]
+        | parsed | segment] as $segs
+    | ($segs | total(.cache_write)) as $cw
+    | ($segs | total(.cache_write_1h)) as $cw1h
+    | {uncached_in: ($segs | total(.uncached_in)),
+       cache_read: ($segs | total(.cache_read)),
        cache_write: $cw, cache_write_5m: ($cw - $cw1h), cache_write_1h: $cw1h,
-       out: ($r | total(.usage.output_tokens))} as $k
+       out: ($segs | total(.out))} as $k
     | ($price | split(" ") | map(tonumber)) as $p
     | (if $runner == "codex" then "sub" elif ($p | length) == 5 then "tokens" else "none" end) as $basis
     | {turns: ($r | total(.num_turns)), tokens: $k, cost_basis: $basis,
@@ -642,7 +708,7 @@ run_usage() {
              + $k.cache_write_5m * $p[3] + $k.cache_write_1h * $p[4]) / 1000000
          else null end),
        cost_cc: ($r | last | .total_cost_usd?),
-       results: ($r | length)}' "$log"
+       results: ($r | length), unpriced: ($segs | total(.unpriced))}' "$log"
 }
 
 # ledger_run <run-start|run> [<further fields, JSON>]: a record of this run.
@@ -661,14 +727,15 @@ ledger_run() {
      run_dir: $out} + $more')"
 }
 
-# ledger_run_end <status> <seconds> <cost incomplete: true, or empty to tell from the results>
+# ledger_run_end <status> <seconds> <cost incomplete: true, or empty to tell from the segments>
 ledger_run_end() {
   local usage more
-  usage=$(run_usage) || usage='{}'
+  usage=$(run_usage) || usage='{"unpriced":1}'
   more=$(printf '%s' "$usage" | jq -c --arg s "$1" --arg end "$(ledger_now)" --arg secs "$2" \
     --arg incomplete "$3" --argjson seg "$seg" '
     . + {status: $s, end: $end, seconds: ($secs | tonumber), steers: $seg, segments: ($seg + 1),
-         cost_incomplete: ($incomplete == "true" or (.results // 0) < $seg + 1)}') || more=''
+         cost_incomplete: (.cost_basis != "sub" and ($incomplete == "true" or (.unpriced // 0) > 0))}
+    | del(.unpriced)') || more=''
   ledger_run run "$more"
 }
 
@@ -968,13 +1035,16 @@ case $cmd in
     ;;
   events)
     [ $# -eq 1 ] && [ -d "$1" ] || die 2 "usage: agent.sh events <run dir>"
+    idle=${AGENT_EVENTS_IDLE:-900}
+    [[ $idle =~ ^[1-9][0-9]*$ ]] || die 2 "AGENT_EVENTS_IDLE must be whole seconds"
+    first=$((idle < 120 ? idle : 120))
     rd=$(cd "$1" && pwd -P)
     ev=$rd/events.log
     touch "$ev"
     seen=$(wc -l <"$ev" | tr -d ' ')
     open_questions "$rd" | sed 's/^/OPEN QUESTION /'
     open_approvals "$rd" | sed 's/^/OPEN APPROVAL /'
-    t0=$(date +%s) any=0 idle=0
+    t0=$(date +%s) any=0 last_run=0
     while :; do
       total=$(wc -l <"$ev" | tr -d ' ')
       if [ "$total" -gt "$seen" ]; then
@@ -987,15 +1057,18 @@ case $cmd in
         IFS=$'\t' read -r p _ _ _ _ _ _ o <"$f" || continue
         [ "$o" = "$rd" ] && kill -0 "$p" 2>/dev/null && running=1
       done
-      if [ "$running" = 1 ]; then any=1 idle=0
-      else idle=$((idle + 1)); fi
-      # No worker for ~20 s after one ran, or none at all within 2 minutes: done.
-      if { [ "$any" = 1 ] && [ "$idle" -ge 10 ]; } || { [ "$any" = 0 ] && [ $(($(date +%s) - t0)) -ge 120 ]; }; then
-        echo "NO WORKERS RUNNING in $rd: events watch ended"
+      now=$(date +%s)
+      if [ "$running" = 1 ]; then any=1 last_run=$now; fi
+      # No worker for the idle time after one ran, or none at all within 2 minutes: done.
+      if { [ "$any" = 1 ] && [ $((now - last_run)) -ge "$idle" ]; } || { [ "$any" = 0 ] && [ $((now - t0)) -ge "$first" ]; }; then
+        echo "NO WORKERS RUNNING in $rd: events watch ended (no worker for ${idle}s)"
         exit 0
       fi
       sleep 2
     done
+    ;;
+  check)
+    exec bash "$HERE/lib/check.sh" "$@"
     ;;
   report)
     [ $# -eq 1 ] || die 2 "usage: agent.sh report <run dir>"
@@ -1149,6 +1222,7 @@ if [ "$role" = tester ]; then
 fi
 mkdir -p "$out"
 out=$(cd "$out" && pwd -P)
+task_dir=$(task_dir_of "$out")
 # --cwd and --out are writable by the worker: neither may overlap ~/.local/state (the workers'
 # state root, and the developer's own state). -ef, so another spelling of a path counts too.
 within() { # within <path> <dir>: <path> is <dir> or inside it
@@ -1192,10 +1266,20 @@ WORKER_STATE_HOME=$(mktemp -d "$state_root/s.XXXXXX") || die 3 "could not create
 trap 'rm -rf "$WORKER_STATE_HOME"' EXIT
 printf '%s\n' "$$" >"$WORKER_STATE_HOME/.owner" || die 3 "could not write $WORKER_STATE_HOME/.owner"
 mkdir "$WORKER_STATE_HOME/watchman" || die 3 "could not create $WORKER_STATE_HOME/watchman"
+: >"$WORKER_STATE_HOME/npmrc" || die 3 "could not create $WORKER_STATE_HOME/npmrc"
 # Claude Code's version locks stay where the developer's updater looks, or it may remove a version in use
 claude_state=${XDG_STATE_HOME:-$HOME/.local/state}/claude
 mkdir -p "$claude_state" && ln -s "$claude_state" "$WORKER_STATE_HOME/claude" || die 3 "could not link $claude_state into $WORKER_STATE_HOME"
-cp "$brief" "$out/$name.brief.md"
+# Briefs are drafted by workers: a link could copy a file they cannot read into a prompt, and a
+# worker could swap the path between a check and a read. So it is copied once, without following
+# a link, to where no worker writes; the copy is checked and is what the worker gets.
+staged=$WORKER_STATE_HOME/brief.md
+cp -P "$brief" "$staged" || die 2 "--brief: cannot read $brief"
+if [ -L "$staged" ] || [ ! -f "$staged" ] ||
+  [ "$(cd "$(dirname "$brief")" && pwd -P)" != "$(cd "$(dirname "$brief")" && pwd -L)" ]; then
+  die 2 "--brief must be a regular file, not a link: $brief"
+fi
+cp "$staged" "$out/$name.brief.md"
 : >"$log"
 : >"$err"
 touch "$events"
@@ -1203,7 +1287,12 @@ rm -f "$out/$name.steer.msg" "$out/$name.stop" "$out/$name.timed-out"
 # The worker's standing instructions: the rules every worker follows, then its role's.
 prompt=$out/$name.system.md
 common=$(cat "$HERE/roles/common.md")
-{ printf '%s\n\n' "${common//@ASK_SH@/$HERE/ask.sh}"; cat "$HERE/roles/$role.md"
+common=${common//@ASK_SH@/$HERE/ask.sh}
+common=${common//@SCOPE@/$dir}
+common=${common//@RUN_DIR@/$out}
+common=${common//@TASK_DIR@/$task_dir}
+common=${common//@NAME@/$name}
+{ printf '%s\n\n' "$common"; cat "$HERE/roles/$role.md"
   [ "$runner" != codex ] || cat "$HERE/roles/codex.md"; } >"$prompt"
 
 [ -x "$guard" ] && [ -x "$push_guard" ] || die 3 "missing $guard or $push_guard"
@@ -1230,7 +1319,7 @@ args+=(--disallowedTools "${denied[@]}")
 if [ "$mode" = acceptEdits ]; then
   allowed=()
   # A rule is a tool name or Bash(...), which may hold spaces: Bash(git status:*).
-  while IFS= read -r rule; do allowed+=("$rule"); done < <(allowed_of "$role" | grep -oE 'Bash\([^)]*\)|[A-Za-z]+')
+  while IFS= read -r rule; do allowed+=("$rule"); done < <(allowed_of "$role" "$dir" | grep -oE 'Bash\([^)]*\)|[A-Za-z]+')
   args+=(--allowedTools "${allowed[@]}")
 fi
 if [ "$runner" = codex ]; then
@@ -1242,7 +1331,7 @@ if [ "$runner" = codex ]; then
   cxargs=(--json --skip-git-repo-check --dangerously-bypass-hook-trust --output-schema "$strict" -m "$model")
   while IFS= read -r kv; do cxargs+=(-c "$kv"); done < <(codex_run_config "$role" "$dir" "$out" "$allow_install" "$read_denies")
   AGENT_ALLOWED_V=""
-  if [ "$mode" = acceptEdits ]; then AGENT_ALLOWED_V=$(allowed_of "$role" | grep -oE 'Bash\([^)]*\)'); fi
+  if [ "$mode" = acceptEdits ]; then AGENT_ALLOWED_V=$(allowed_of "$role" "$dir" | grep -oE 'Bash\([^)]*\)'); fi
 fi
 
 queued_started=$(date +%s)
@@ -1395,7 +1484,7 @@ fp=$!
 
 # The worker runs in segments: the brief, then one more for each steering message (the same
 # session, resumed, with the message as the next prompt).
-seg=0 input=$out/$name.brief.md
+seg=0 input=$staged
 while :; do
   if [ "$seg" = 0 ] && [ -z "$resume" ]; then sarg=(--session-id "$session"); else sarg=(--resume "$session"); fi
   if [ "$runner" = codex ] && [ "$seg" -gt 0 ] && [ -z "$session" ]; then
@@ -1420,7 +1509,9 @@ while :; do
       : >"$AGENT_TEST_PAUSE_AFTER_GATE.reached"
       while [ ! -e "$AGENT_TEST_PAUSE_AFTER_GATE" ]; do sleep 0.1; done
     fi
-    cd "$dir"
+    # A sandbox grants writes in the process's cwd: the verifier, which does not write the
+    # worktree, starts in its task dir (AGENT_SCOPE stays the worktree).
+    if [ "$role" = verifier ]; then cd "$task_dir"; else cd "$dir"; fi
     # The worker's CLI starts from an empty environment (env -i): a short allowlist, the names
     # of AGENT_WORKER_ENV, and the values computed here. The route's settings.json is the only
     # source of the endpoint and the key: nothing the commander's environment holds (a
@@ -1434,7 +1525,7 @@ while :; do
       [[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
       case " $seen_names " in *" $v "*) continue ;; esac
       # set below for every worker: the commander's own values never pass
-      case $v in GIT_CONFIG_GLOBAL | XDG_STATE_HOME | WATCHMAN_NO_SPAWN) continue ;; esac
+      case $v in GIT_CONFIG_GLOBAL | XDG_STATE_HOME | WATCHMAN_NO_SPAWN | NPM_CONFIG_USERCONFIG) continue ;; esac
       seen_names="$seen_names $v"
       if [ -z "${!v+x}" ]; then continue; fi
       # A proxy value with credentials (user:pass@host, with or without a scheme) passes only
@@ -1453,7 +1544,10 @@ while :; do
       AGENT_RUN_DIR="$out" AGENT_EVENTS="$events" AGENT_ALLOW_INSTALL="$allow_install"
       AGENT_GRANTS="$grants" BASH_DEFAULT_TIMEOUT_MS=600000 BASH_MAX_TIMEOUT_MS=1800000
       MCP_TOOL_TIMEOUT=600000
-      GIT_CONFIG_GLOBAL="$WORKER_GITCONFIG" XDG_STATE_HOME="$WORKER_STATE_HOME" WATCHMAN_NO_SPAWN=1)
+      GIT_CONFIG_GLOBAL="$WORKER_GITCONFIG" XDG_STATE_HOME="$WORKER_STATE_HOME" WATCHMAN_NO_SPAWN=1
+      AGENT_TASK_DIR="$task_dir")
+    # npm and pnpm would try to read the denied ~/.npmrc; an installer reads it
+    [ "$allow_install" = 1 ] || worker_env+=(NPM_CONFIG_USERCONFIG="$WORKER_STATE_HOME/npmrc")
     # A project's stop-time checks (CLAUDE_CHECKS, a project's stop-check hook) keep
     # a session working until the changed files are green: only a developer can act on that;
     # the others would spend their turns on it (and see other workers' unfinished changes).

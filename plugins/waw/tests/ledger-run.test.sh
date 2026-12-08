@@ -141,9 +141,41 @@ EOF
   bash "$AGENT" steer inv-t 'go on' >/dev/null || fail "steer"
   assert_exit 0 wait "$pid"
   cp "$TESTS_DIR/fixtures/fake-claude-usage.sh" "$TEST_ROOT/bin/claude"
-  assert_record run inv-t '.segments == 2 and .results == 1 and .tokens.cache_write == 300
-    and .tokens.cache_write_5m == 300 and .tokens.cache_write_1h == 0
-    and ((.cost_usd - 300 * 1.25 / 1000000) | fabs) < 1e-12'
+  assert_record run inv-t '.segments == 2 and .results == 1 and .tokens.cache_write == 800
+    and .tokens.cache_write_5m == 300 and .tokens.cache_write_1h == 500 and .cost_incomplete == false
+    and ((.cost_usd - (300 * 1.25 + 500 * 2) / 1000000) | fabs) < 1e-12'
+}
+
+# The first segment answers (the same message id twice) and gives no result: its tokens come
+# from its answers, each message once.
+case_steered_segment_from_answers() {
+  cat >"$TEST_ROOT/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+trap 'exit 143' TERM INT
+if [ ! -e "$TEST_ROOT/answers-first" ]; then
+  for i in 1 2; do
+    printf '%s\n' '{"type":"assistant","message":{"id":"a1","content":[],"usage":{"input_tokens":40,"cache_read_input_tokens":1000,"output_tokens":4}}}'
+  done
+  : >"$TEST_ROOT/answers-first"
+  sleep 300 & wait "$!"
+  exit 0
+fi
+printf '%s\n' '{"type":"assistant","message":{"id":"a2","content":[],"usage":{"input_tokens":10,"output_tokens":5}}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"usage":{"input_tokens":10,"output_tokens":5},"total_cost_usd":0,"structured_output":{"status":"done","summary":"x"}}'
+EOF
+  run_agent inv-a &
+  local pid=$! n=0
+  while [ ! -e "$TEST_ROOT/answers-first" ]; do
+    n=$((n + 1)); [ "$n" -le 250 ] || fail "inv-a never started: $(cat "$ROOT/inv-a.err")"
+    sleep 0.1
+  done
+  bash "$AGENT" steer inv-a 'go on' >/dev/null || fail "steer"
+  assert_exit 0 wait "$pid"
+  cp "$TESTS_DIR/fixtures/fake-claude-usage.sh" "$TEST_ROOT/bin/claude"
+  assert_record run inv-a '.segments == 2 and .results == 1 and .tokens.uncached_in == 50
+    and .tokens.cache_read == 1000 and .tokens.out == 9 and .cost_incomplete == false
+    and (has("unpriced") | not)
+    and ((.cost_usd - (50 * 1 + 9 * 2 + 1000 * 0.1) / 1000000) | fabs) < 1e-12'
 }
 
 case_concurrent_runs_and_marks() {
@@ -169,4 +201,5 @@ case_cache_tiers
 case_steer_interrupted_segment
 case_alias_priced_from_stream
 case_tiers_per_segment
+case_steered_segment_from_answers
 case_concurrent_runs_and_marks

@@ -101,6 +101,31 @@ case_bad_choices_write_nothing() {
   assert_eq "$(cat "$H/config")" "$before" "config unchanged after refused choices"
 }
 
+# The verifier is optional: without it nothing is written and agent.sh uses the investigator's.
+case_verifier_optional() {
+  choices "$ROOT/v1.json" false
+  assert_exit 0 bash "$CONF" apply "$ROOT/v1.json"
+  if grep -q '^AGENT_VERIFIER_' "$H/config"; then fail "a verifier line without a chosen verifier"; fi
+  assert_contains "$(bash "$SETUP_UNDER_TEST/agent.sh" models --tsv)" "verifier	openai/gpt-6.2-sol	openrouter" "verifier falls back to the investigator"
+}
+
+case_verifier_written() {
+  choices "$ROOT/v2.json" false
+  jq '.workers.verifier = {model: "claude-opus-5-5", route: "anthropic"}' "$ROOT/v2.json" >"$ROOT/v3.json"
+  assert_exit 0 bash "$CONF" apply "$ROOT/v3.json"
+  assert_contains "$(cat "$H/config")" 'AGENT_VERIFIER_MODEL="claude-opus-5-5"' "verifier model"
+  assert_contains "$(cat "$H/config")" 'AGENT_VERIFIER_ROUTE="anthropic"' "verifier route"
+}
+
+case_verifier_bad_model() {
+  local before
+  before=$(cat "$H/config")
+  choices "$ROOT/v4.json" false
+  jq '.workers.verifier = {model: "bad;model", route: "anthropic"}' "$ROOT/v4.json" >"$ROOT/v5.json"
+  assert_exit 2 bash "$CONF" apply "$ROOT/v5.json"
+  assert_eq "$(cat "$H/config")" "$before" "config unchanged after a bad verifier model"
+}
+
 case_codex_route() {
   choices "$ROOT/cx.json" false
   jq '.routes.codex = {type: "codex"}
@@ -198,6 +223,9 @@ case_uninstall() (
 case_apply
 case_module_off_and_idempotent
 case_bad_choices_write_nothing
+case_verifier_optional
+case_verifier_written
+case_verifier_bad_model
 case_codex_route
 case_login_path
 case_uninstall

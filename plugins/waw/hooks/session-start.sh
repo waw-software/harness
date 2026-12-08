@@ -52,4 +52,5 @@ for f in "$config_dir"/rules/waw/*.md; do
 done
 msg="waw: workers ${models:-(no models: run /configure)}. Code review and /auto-pilot decisions (attack.sh): ${review:-(not configured: run /configure)}."
 [ -z "$refreshed" ] || msg="$msg Rules updated from the new plugin version:$refreshed (they apply fully from the next session)."
+msg="$msg Commander reference (read on demand): $home/plugin/reference/commander.md."
 context "$msg"

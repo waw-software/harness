@@ -212,9 +212,12 @@ case_staging_paths_only() {
   assert_contains "$mcp" "$SETUP_UNDER_TEST/approve-mcp.mjs" "approval tool from the copy"
   prompt=$(awk '/^=== c6-p$/{f=1; next} f && $1 == "--append-system-prompt-file" {getline; print; exit}' "$ARGS")
   case $prompt in "$TEST_ROOT"/*) ;; *) fail "role prompt not under TEST_ROOT: $prompt";; esac
-  { sed "s#@ASK_SH@#$SETUP_UNDER_TEST/ask.sh#g" "$SETUP_UNDER_TEST/roles/common.md"; printf '\n'
+  # the run dir is not of the .ship/<slug>/agents shape: it is its own task dir
+  { sed -e "s#@ASK_SH@#$SETUP_UNDER_TEST/ask.sh#g" -e "s#@SCOPE@#$c/dir-c6-p#g" \
+      -e "s#@RUN_DIR@#$c/out-c6-p#g" -e "s#@TASK_DIR@#$c/out-c6-p#g" -e "s#@NAME@#c6-p#g" \
+      "$SETUP_UNDER_TEST/roles/common.md"; printf '\n'
     cat "$SETUP_UNDER_TEST/roles/developer.md"; } >"$c/expected-prompt"
-  grep -q '@ASK_SH@' "$prompt" && fail "the ask.sh placeholder is left in the prompt"
+  grep -qE '@[A-Z_]+@' "$prompt" && fail "a placeholder is left in the prompt"
   cmp -s "$prompt" "$c/expected-prompt" || fail "role prompt not built from the copy's roles"
   assert_eq "$(ls -A "$TEST_ROOT/audit" 2>/dev/null | wc -l | tr -d ' ')" "0" "no sentinel call"
   touch "$c/go"

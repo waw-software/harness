@@ -332,8 +332,134 @@ case_state_root_overlap_refused() {
   rm -rf "$state/waw/s.other0"
 }
 
+case_npmrc_userconfig() {
+  local f=$TEST_ROOT/claude-env-sb-npmrc.log
+  # the state dir is gone after the run: look at the file while it runs
+  cat >"$TEST_ROOT/bin/claude" <<EOF
+#!/bin/sh
+[ -f "\$NPM_CONFIG_USERCONFIG" ] && [ ! -s "\$NPM_CONFIG_USERCONFIG" ] && echo ok >"$TEST_ROOT/npmrc-check.log"
+exec bash "$TESTS_DIR/fixtures/fake-claude.sh" "\$@"
+EOF
+  NPM_CONFIG_USERCONFIG=$TEST_ROOT/elsewhere.npmrc AGENT_WORKER_ENV="$AGENT_WORKER_ENV NPM_CONFIG_USERCONFIG" \
+    assert_exit 0 run_worker sb-npmrc developer "$ROOT/npmrc"
+  cp "$TESTS_DIR/fixtures/fake-claude.sh" "$TEST_ROOT/bin/claude"
+  grep -qE "^NPM_CONFIG_USERCONFIG=$HOME/\.local/state/waw/s\.[A-Za-z0-9]{6}/npmrc\$" "$f" ||
+    fail "the worker's npm user config is not the run's own file"
+  assert_eq "$(cat "$TEST_ROOT/npmrc-check.log" 2>/dev/null)" ok "an empty file during the run"
+  ! grep -qF "$TEST_ROOT/elsewhere.npmrc" "$f" || fail "the commander's NPM_CONFIG_USERCONFIG reached the worker"
+  assert_eq "$(jqs "$(settings_of sb-npmrc)" '.sandbox.filesystem.denyRead | index("~/.npmrc") != null')" true "~/.npmrc stays denied"
+  assert_exit 0 run_worker sb-npmrc-inst developer "$ROOT/npmrc-inst" --allow-install
+  f=$TEST_ROOT/claude-env-sb-npmrc-inst.log
+  [ -s "$f" ] || fail "the fake claude recorded no environment"
+  ! grep -q '^NPM_CONFIG_USERCONFIG=' "$f" || fail "an install worker got NPM_CONFIG_USERCONFIG"
+}
+
+case_accept_edits_tools() {
+  local cwd=$ROOT/acc block
+  mkdir -p "$cwd/.claude"
+  printf '{"permissions":{"disableBypassPermissionsMode":"disable"}}\n' >"$cwd/.claude/settings.json"
+  assert_exit 0 run_worker sb-acc developer "$cwd"
+  block=$(awk '$0 == "=== sb-acc" {f=1; next} /^=== /{f=0} f' "$ARGS")
+  assert_eq "$(printf '%s\n' "$block" | awk '$0 == "--permission-mode" {getline; print; exit}')" acceptEdits "acceptEdits mode"
+  printf '%s\n' "$block" | grep -qxF 'Bash(rg:*)' || fail "rg is not allowed"
+  ! printf '%s\n' "$block" | grep -qxE 'Grep|Glob' || fail "Grep or Glob is given to an acceptEdits worker"
+}
+
+case_task_dir_split_layout() {
+  local p s
+  mkdir -p "$ROOT/wt2" "$ROOT/main/.ship/t2"
+  printf 'sandbox test brief\n' >"$ROOT/brief.md"
+  assert_exit 0 bash "$AGENT" run --role tester --brief "$ROOT/brief.md" --cwd "$ROOT/wt2" \
+    --out "$ROOT/main/.ship/t2/agents" --name sb-split --quiet
+  p=$(cd "$ROOT/main/.ship/t2" && pwd -P)
+  s=$(settings_of sb-split)
+  assert_eq "$(printf '%s' "$s" | jq --arg p "$p" '.sandbox.filesystem.allowWrite | index($p) != null')" true "the task dir is writable"
+  grep -qxF "AGENT_TASK_DIR=$p" "$TEST_ROOT/claude-env-sb-split.log" || fail "AGENT_TASK_DIR is not the task dir"
+}
+
+case_task_dir_plain_out() {
+  local p s
+  mkdir -p "$ROOT/wt3" "$ROOT/plainout"
+  printf 'sandbox test brief\n' >"$ROOT/brief.md"
+  assert_exit 0 bash "$AGENT" run --role tester --brief "$ROOT/brief.md" --cwd "$ROOT/wt3" \
+    --out "$ROOT/plainout" --name sb-plain --quiet
+  p=$(cd "$ROOT/plainout" && pwd -P)
+  s=$(settings_of sb-plain)
+  grep -qxF "AGENT_TASK_DIR=$p" "$TEST_ROOT/claude-env-sb-plain.log" || fail "AGENT_TASK_DIR is not the run dir"
+  assert_eq "$(printf '%s' "$s" | jq --arg p "$p" '[.sandbox.filesystem.allowWrite[] | select(. == $p)] | length')" 1 "the run dir once"
+}
+
+case_prompt_paths() {
+  local cwd=$ROOT/paths prompt
+  assert_exit 0 run_worker sb-paths tester "$cwd"
+  cwd=$(cd "$cwd" && pwd -P)
+  prompt=$(cat "$cwd/.ship/t/agents/sb-paths.system.md")
+  ! printf '%s\n' "$prompt" | grep -qE '@[A-Z_]+@' || fail "a placeholder is left in the prompt"
+  assert_contains "$prompt" "$cwd/.ship/t/agents" "the run dir"
+  assert_contains "$prompt" "$cwd/.ship/t/scratch/sb-paths/" "the scratch dir"
+  assert_contains "$prompt" "$SETUP_UNDER_TEST/ask.sh" "ask.sh"
+}
+
+case_verifier_sandbox() {
+  local cwd=$ROOT/ver s out
+  mkdir -p "$cwd/.claude"
+  cwd=$(cd "$cwd" && pwd -P)
+  printf '{"permissions":{"deny":["Read(.env)"],"disableBypassPermissionsMode":"disable"}}\n' >"$cwd/.claude/settings.json"
+  assert_exit 0 run_worker sb-ver verifier "$cwd"
+  s=$(settings_of sb-ver)
+  printf '%s' "$s" | jq -e --arg c "$cwd" '.sandbox.filesystem
+    | (.allowWrite | index($c) == null and index($c + "/.ship/t/agents") != null and index($c + "/.ship/t") != null)
+      and (has("denyWrite") | not)' >/dev/null ||
+    fail "verifier writes: $(jqs "$s" '.sandbox.filesystem | {allowWrite, denyWrite}')"
+  grep -qxF "PWD=$cwd/.ship/t" "$TEST_ROOT/claude-env-sb-ver.log" || fail "the verifier does not start in its task dir"
+  grep -qxF "AGENT_SCOPE=$cwd" "$TEST_ROOT/claude-env-sb-ver.log" || fail "the verifier's scope is not the worktree"
+  # the project's settings do not load from the task dir: its Read denies are in --settings
+  printf '%s' "$s" | jq -e --arg p "$cwd/**/.env" '(.sandbox.filesystem.denyRead | index($p)) != null
+    and (.permissions.deny | index("Read(/\($p))")) != null' >/dev/null || fail "the project's Read(.env) deny is lost"
+  awk '$0 == "=== sb-ver" {f=1; next} /^=== /{f=0} f' "$ARGS" | grep -qxF "Bash(git -C $cwd diff:*)" ||
+    fail "git -C <worktree> diff is not allowed"
+  # the run dir outside the worktree
+  mkdir -p "$ROOT/vermain/.ship/t/agents"
+  out=$(cd "$ROOT/vermain/.ship/t/agents" && pwd -P)
+  assert_exit 0 bash "$AGENT" run --role verifier --brief "$ROOT/brief.md" --cwd "$cwd" --out "$out" --name sb-ver2 --quiet
+  s=$(settings_of sb-ver2)
+  printf '%s' "$s" | jq -e --arg c "$cwd" --arg o "$out" '.sandbox.filesystem
+    | (.allowWrite | index($c) == null and index($o) != null) and (has("denyWrite") | not)' >/dev/null ||
+    fail "verifier, run dir outside: $(jqs "$s" '.sandbox.filesystem | {allowWrite, denyWrite}')"
+  grep -qxF "PWD=${out%/agents}" "$TEST_ROOT/claude-env-sb-ver2.log" || fail "the verifier does not start in the outer task dir"
+  assert_exit 0 run_worker sb-ver-dev developer "$cwd"
+  s=$(settings_of sb-ver-dev)
+  assert_eq "$(jqs "$s" '.sandbox.filesystem.allowWrite[0]')" "$cwd" "a developer writes its worktree"
+  grep -qxF "PWD=$cwd" "$TEST_ROOT/claude-env-sb-ver-dev.log" || fail "a developer does not start in the worktree"
+}
+
+case_brief_link_refused() {
+  local d=$ROOT/brieflink b
+  mkdir -p "$d/real/sub" "$d/wt"
+  d=$(cd "$d" && pwd -P)
+  printf 'sandbox test brief\n' >"$d/real/sub/brief.md"
+  ln -s "$d/real/sub/brief.md" "$d/link.md"
+  ln -s "$d/real" "$d/alias"
+  for b in "$d/link.md" "$d/alias/sub/brief.md"; do
+    assert_exit 2 bash "$AGENT" run --role developer --brief "$b" --cwd "$d/wt" --out "$d/out" \
+      --name sb-brief --quiet 2>"$d/err"
+    assert_contains "$(cat "$d/err")" "--brief must be a regular file, not a link: $b" "the link is named"
+  done
+  printf 'two  spaces \n\n\tno final newline' >"$d/real/plain.md"
+  assert_exit 0 bash "$AGENT" run --role developer --brief "$d/real/plain.md" --cwd "$d/wt" --out "$d/out" \
+    --name sb-brief-ok --quiet
+  cmp -s "$d/real/plain.md" "$d/out/sb-brief-ok.brief.md" || fail "the brief was not copied as it is"
+}
+
 case_developer_sandbox
+case_verifier_sandbox
+case_brief_link_refused
 case_worker_git_and_state_env
+case_npmrc_userconfig
+case_accept_edits_tools
+case_task_dir_split_layout
+case_task_dir_plain_out
+case_prompt_paths
 case_state_sweep
 case_result_not_written_through_symlink
 case_state_root_overlap_refused
@@ -347,4 +473,4 @@ case_new_default_denies
 case_read_deny_file
 case_parent_env_allowlist
 case_proxy_credentials
-printf 'sandbox.test.sh: all fifteen cases passed\n'
+printf 'sandbox.test.sh: all twenty-two cases passed\n'
