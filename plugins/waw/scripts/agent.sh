@@ -9,7 +9,8 @@
 #                budget_of the role)
 #                [--grant <glob>]... [--quiet]
 #       Runs the worker headless in --cwd (default: the current directory) with the brief as
-#       its prompt, and waits for it. Roles: investigator, developer, reviewer, tester.
+#       its prompt, and waits for it. Roles: investigator, developer, reviewer, tester,
+#       verifier.
 #       --resume continues an earlier worker session (its context is kept) with the brief as
 #       the next message: use it to send fixes back to the same worker. Give a new --name.
 #       --allow-install lets this worker run package installs (pnpm install, add, ...), which
@@ -65,7 +66,8 @@
 #   agent.sh events <run dir>
 #                            follow events.log of a run directory: prints the open questions,
 #                            then each new event; exits when no worker of that directory has
-#                            run for a while. For the Monitor tool.
+#                            run for AGENT_EVENTS_IDLE seconds (default 900), or within 2
+#                            minutes when none ran. For the Monitor tool.
 #   agent.sh questions [<run dir>]
 #                            the open questions of running workers
 #
@@ -79,6 +81,11 @@
 #   agent.sh report <dir>    sum runs.tsv of a run directory per role and model, with the fix
 #                            runs (names ending in -fix<n>) and steering messages, and the fix
 #                            runs per developer slice
+#   agent.sh check <run dir> <name> [--cwd <dir>]
+#                            what a finished worker delivered, in ~20 lines: its report's
+#                            status, failed commands, concerns and out-of-scope needs, the
+#                            files its brief owns against the worktree's changes, and the
+#                            diff --stat of its owned files. It never says "ok": read the diff.
 #   agent.sh sandbox-check   exit 0 when workers start inside the OS sandbox (the precondition
 #                            of /auto-pilot), 3 with the reason otherwise
 #
@@ -87,11 +94,13 @@
 # admission until its worker has exited, steering included. A run queues until a slot frees;
 # after AGENT_SLOT_WAIT_SECONDS (default 600) it reports slot-timeout and exits 7. Slots are
 # kept by slots.py; attack.sh claims none.
+# AGENT_EVENTS_IDLE (default 900): the whole seconds without a worker that end agent.sh events.
 #
 # Home: WAW_HOME, default ${CLAUDE_CONFIG_DIR:-~/.claude}/waw (config,
 # prices.tsv, state/, workers/<route>/). Written by the plugin's /configure.
 # Model per role: AGENT_<ROLE>_MODEL in $WAW_CONFIG, else $WAW_HOME/config,
 # else ${XDG_CONFIG_HOME:-~/.config}/agentic-setup/config (KEY="value" lines, never sourced).
+# The verifier without AGENT_VERIFIER_MODEL or AGENT_VERIFIER_ROUTE takes the investigator's.
 # Route per role: AGENT_<ROLE>_ROUTE, else WORKER_ROUTE, else nexos. A route is a Claude Code
 # config dir (CLAUDE_CONFIG_DIR of the worker): $WAW_HOME/workers/<route>, whose
 # settings.json holds the base URL and the apiKeyHelper (route anthropic: none, its own login).
@@ -146,7 +155,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib/ledger.sh"
 # set by a run once its worker may start; empty means nothing goes to the ledger
 RUN_ID=''
-ROLES="investigator developer reviewer tester"
+ROLES="investigator developer reviewer tester verifier"
 AS_HOME=${WAW_HOME:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/waw}
 # One spelling: a worker's CLAUDE_CONFIG_DIR is built from it, and Claude Code keys the route's
 # login on the exact path (".../anthropic/" or "a//b" looks logged out).
@@ -168,7 +177,8 @@ command -v jq >/dev/null 2>&1 || die 3 "jq not found"
 CFG_NEXOS_CONFIG_DIR="" CFG_WORKER_ROUTE="" CFG_AGENT_WORKER_ENV=""
 CFG_AGENT_INVESTIGATOR_MODEL="" CFG_AGENT_DEVELOPER_MODEL="" CFG_AGENT_REVIEWER_MODEL="" CFG_AGENT_TESTER_MODEL=""
 CFG_AGENT_INVESTIGATOR_ROUTE="" CFG_AGENT_DEVELOPER_ROUTE="" CFG_AGENT_REVIEWER_ROUTE="" CFG_AGENT_TESTER_ROUTE=""
-for _r in INVESTIGATOR DEVELOPER REVIEWER TESTER; do
+CFG_AGENT_VERIFIER_MODEL="" CFG_AGENT_VERIFIER_ROUTE=""
+for _r in INVESTIGATOR DEVELOPER REVIEWER TESTER VERIFIER; do
   for _k in FALLBACK_ROUTE FALLBACK_MODEL EFFORT; do eval "CFG_AGENT_${_r}_${_k}=''"; done
 done
 unset _r _k
@@ -181,7 +191,7 @@ fi
 if [ -f "$cfg" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    if [[ $line =~ ^[[:space:]]*(NEXOS_CONFIG_DIR|WORKER_ROUTE|AGENT_WORKER_ENV|AGENT_(INVESTIGATOR|DEVELOPER|REVIEWER|TESTER)_(MODEL|ROUTE|FALLBACK_ROUTE|FALLBACK_MODEL|EFFORT))=\"([^\"]*)\"[[:space:]]*$ ]]; then
+    if [[ $line =~ ^[[:space:]]*(NEXOS_CONFIG_DIR|WORKER_ROUTE|AGENT_WORKER_ENV|AGENT_(INVESTIGATOR|DEVELOPER|REVIEWER|TESTER|VERIFIER)_(MODEL|ROUTE|FALLBACK_ROUTE|FALLBACK_MODEL|EFFORT))=\"([^\"]*)\"[[:space:]]*$ ]]; then
       # shellcheck disable=SC2034 # read by the eval
       val=${BASH_REMATCH[4]}
       eval "CFG_${BASH_REMATCH[1]}=\$val"
@@ -198,6 +208,7 @@ model_of() {
     developer) printf '%s' "$CFG_AGENT_DEVELOPER_MODEL" ;;
     reviewer) printf '%s' "$CFG_AGENT_REVIEWER_MODEL" ;;
     tester) printf '%s' "$CFG_AGENT_TESTER_MODEL" ;;
+    verifier) printf '%s' "${CFG_AGENT_VERIFIER_MODEL:-$CFG_AGENT_INVESTIGATOR_MODEL}" ;;
   esac
 }
 
@@ -209,6 +220,7 @@ route_of() {
     developer) r=$CFG_AGENT_DEVELOPER_ROUTE ;;
     reviewer) r=$CFG_AGENT_REVIEWER_ROUTE ;;
     tester) r=$CFG_AGENT_TESTER_ROUTE ;;
+    verifier) r=${CFG_AGENT_VERIFIER_ROUTE:-$CFG_AGENT_INVESTIGATOR_ROUTE} ;;
   esac
   printf '%s' "${r:-${CFG_WORKER_ROUTE:-nexos}}"
 }
@@ -234,8 +246,8 @@ route_dir() {
   printf '%s' "$AS_HOME/workers/$1"
 }
 
-# Tools a role must not have. Write stays for investigator and tester: the guard hook limits
-# it to the run files (.ship/). Web tools and MCP do not work through the proxy reliably,
+# Tools a role must not have. Write stays for investigator, tester and verifier: the guard
+# hook limits it to the run files (.ship/). Web tools and MCP do not work through the proxy reliably,
 # and gathering outside information is the commander's job.
 denied_of() {
   case $1 in
@@ -243,6 +255,7 @@ denied_of() {
     reviewer) printf '%s' "Edit Write NotebookEdit Agent WebSearch WebFetch" ;;
     developer) printf '%s' "NotebookEdit Agent WebSearch WebFetch" ;;
     tester) printf '%s' "Edit NotebookEdit Agent WebSearch WebFetch" ;;
+    verifier) printf '%s' "Edit NotebookEdit Agent WebSearch WebFetch" ;;
   esac
 }
 
@@ -264,7 +277,7 @@ Bash(npx tsc:*) Bash(npx eslint:*) Bash(npx prettier:*) Bash(npx jest:*) Bash(np
 Bash(timeout:*) Bash(sleep:*)
 Bash($HERE/ask.sh:*)"
   case $1 in
-    investigator) printf '%s\n%s' "$read" "Write Bash(mkdir -p:*)" ;;
+    investigator | verifier) printf '%s\n%s' "$read" "Write Bash(mkdir -p:*)" ;;
     reviewer) printf '%s' "$read" ;;
     developer) printf '%s\n%s' "$read" "Edit Write MultiEdit Bash(mkdir -p:*) Bash(touch:*)" ;;
     tester)
@@ -996,13 +1009,16 @@ case $cmd in
     ;;
   events)
     [ $# -eq 1 ] && [ -d "$1" ] || die 2 "usage: agent.sh events <run dir>"
+    idle=${AGENT_EVENTS_IDLE:-900}
+    [[ $idle =~ ^[1-9][0-9]*$ ]] || die 2 "AGENT_EVENTS_IDLE must be whole seconds"
+    first=$((idle < 120 ? idle : 120))
     rd=$(cd "$1" && pwd -P)
     ev=$rd/events.log
     touch "$ev"
     seen=$(wc -l <"$ev" | tr -d ' ')
     open_questions "$rd" | sed 's/^/OPEN QUESTION /'
     open_approvals "$rd" | sed 's/^/OPEN APPROVAL /'
-    t0=$(date +%s) any=0 idle=0
+    t0=$(date +%s) any=0 last_run=0
     while :; do
       total=$(wc -l <"$ev" | tr -d ' ')
       if [ "$total" -gt "$seen" ]; then
@@ -1015,15 +1031,18 @@ case $cmd in
         IFS=$'\t' read -r p _ _ _ _ _ _ o <"$f" || continue
         [ "$o" = "$rd" ] && kill -0 "$p" 2>/dev/null && running=1
       done
-      if [ "$running" = 1 ]; then any=1 idle=0
-      else idle=$((idle + 1)); fi
-      # No worker for ~20 s after one ran, or none at all within 2 minutes: done.
-      if { [ "$any" = 1 ] && [ "$idle" -ge 10 ]; } || { [ "$any" = 0 ] && [ $(($(date +%s) - t0)) -ge 120 ]; }; then
-        echo "NO WORKERS RUNNING in $rd: events watch ended"
+      now=$(date +%s)
+      if [ "$running" = 1 ]; then any=1 last_run=$now; fi
+      # No worker for the idle time after one ran, or none at all within 2 minutes: done.
+      if { [ "$any" = 1 ] && [ $((now - last_run)) -ge "$idle" ]; } || { [ "$any" = 0 ] && [ $((now - t0)) -ge "$first" ]; }; then
+        echo "NO WORKERS RUNNING in $rd: events watch ended (no worker for ${idle}s)"
         exit 0
       fi
       sleep 2
     done
+    ;;
+  check)
+    exec bash "$HERE/lib/check.sh" "$@"
     ;;
   report)
     [ $# -eq 1 ] || die 2 "usage: agent.sh report <run dir>"
