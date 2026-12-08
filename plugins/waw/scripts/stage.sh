@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # stage.sh: where the time and the money of a session went.
 #
-#   stage.sh <stage>            mark the start of a stage now (`done` ends the last one)
+#   stage.sh <stage>            mark the start of a stage now (`done` ends the last one and
+#                               prints how a follow-up resumes in a new session)
 #   stage.sh wait [<reason>]    mark that the session now waits for the developer
 #   stage.sh resume             mark that the wait is over (the next mark ends it too)
 #   stage.sh report             print the stages with their time, wait, cost and output
@@ -155,6 +156,16 @@ if [ "$cmd" != report ]; then
     def opt: if . == "" then null else . end;
     {v: 1, kind: $kind, t: $t, session: $session, project: $project, task: ($task | opt),
      stage: ($stage | opt), reason: ($reason | opt), cost_usd_cum: $cost, cost_basis: $basis}')"
+  if [ "$cmd" = done ] && [ -n "$task" ]; then
+    handoff=$(pwd -P)/.ship/$task/handoff.md
+    if [ -f "$handoff" ]; then
+      printf 'done: follow-up on %s (PR comments, CI, changes) costs least in a new session: there, run /ship resume %s\n' \
+        "$task" "$handoff"
+    else
+      printf 'done: write .ship/%s/handoff.md (ship skill, Deliver), then follow-up runs in a new session: /ship resume %s\n' \
+        "$task" "$handoff"
+    fi
+  fi
   exit 0
 fi
 

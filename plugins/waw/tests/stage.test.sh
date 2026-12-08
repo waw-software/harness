@@ -174,6 +174,48 @@ case_usage_errors() {
   [ ! -e "$STATE/stages-S1.tsv" ] || fail "a refused call wrote a mark"
 }
 
+# done_in <dir> <command...>: the output of stage.sh run from that directory
+done_in() {
+  local dir=$1
+  shift
+  (cd "$dir" && "$STAGE" "$@" --session S1)
+}
+
+case_done_hint_with_handoff() {
+  reset
+  rm -rf "$TEST_ROOT/w"
+  mkdir -p "$TEST_ROOT/w/.ship/t1"
+  : >"$TEST_ROOT/w/.ship/t1/handoff.md"
+  local out path
+  path=$(cd "$TEST_ROOT/w" && pwd -P)/.ship/t1/handoff.md
+  out=$(done_in "$TEST_ROOT/w" done --task t1) || fail "done: $?"
+  assert_eq "$out" "done: follow-up on t1 (PR comments, CI, changes) costs least in a new session: there, run /ship resume $path" \
+    "hint with a handoff"
+}
+
+case_done_hint_without_handoff() {
+  reset
+  rm -rf "$TEST_ROOT/w"
+  mkdir -p "$TEST_ROOT/w"
+  local out path
+  path=$(cd "$TEST_ROOT/w" && pwd -P)/.ship/t1/handoff.md
+  out=$(done_in "$TEST_ROOT/w" done --task t1) || fail "done: $?"
+  assert_eq "$out" "done: write .ship/t1/handoff.md (ship skill, Deliver), then follow-up runs in a new session: /ship resume $path" \
+    "hint without a handoff"
+}
+
+case_mark_prints_nothing() {
+  reset
+  rm -rf "$TEST_ROOT/w"
+  mkdir -p "$TEST_ROOT/w"
+  local out
+  out=$(done_in "$TEST_ROOT/w" verify --task t1) || fail "verify: $?"
+  assert_eq "$out" '' "a mark prints nothing"
+  reset
+  out=$(done_in "$TEST_ROOT/w" done) || fail "done without a task: $?"
+  assert_eq "$out" '' "done without a task prints nothing"
+}
+
 case_snapshot_conflict
 case_cache_tiers
 case_unpriced_model
@@ -184,4 +226,7 @@ case_two_tasks_report
 case_ledger_records
 case_state_dir_override
 case_usage_errors
+case_done_hint_with_handoff
+case_done_hint_without_handoff
+case_mark_prints_nothing
 printf 'stage.test.sh: all cases passed\n'
