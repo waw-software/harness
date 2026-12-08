@@ -46,3 +46,13 @@ the same working directory, so:
 - **Steps**: concrete, in order, naming files, functions and existing code to reuse.
 - **Acceptance criteria**: each one a check that can fail, phrased for the user of the
   product, with how it will be proven (an e2e spec, or a manual run with a named tool).
+- **Slice briefs**: when the brief asks for them, write one file per slice,
+  `.ship/<slug>/briefs/dev-<slice id>.md`, and list them in `files_written` and in the
+  slice's `brief`. Sections, in this order: 1. **Goal** (one or two sentences); 2. **Context**
+  (what the task is for, the decisions taken, the files to read first); 3. **Files you own**
+  (exact paths; name the files the other slices of the same wave change); 4. **Interfaces**
+  (exact signatures, with the `file:line` they build on); 5. **Tests first** (file, case names,
+  what each asserts); 6. **Steps** (numbered, naming functions and existing code); 7. **Commands**
+  (the exact commands and what passing means); 8. **Do not** (the tempting neighbour changes);
+  9. **Done when** (the checks, and "report in the schema"). Never write "etc.", "and so on",
+  "as appropriate", "handle edge cases" or "clean up": name them.

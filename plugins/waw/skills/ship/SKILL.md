@@ -7,7 +7,8 @@ disable-model-invocation: true
 # ship
 
 Argument: `$ARGUMENTS`: a task in the developer's words, an issue (`#N`, a Jira key or a
-URL), or nothing right after `/brainstorm` (its notes are the task).
+URL), nothing right after `/brainstorm` (its notes are the task), or
+`resume <path of a handoff.md>` (step 0).
 
 The developer gives the input and takes the decisions that matter. You command: you
 decide, brief the workers, check what they deliver and deliver it. You do not write code
@@ -17,8 +18,9 @@ read your plan before the work and your report after it, and they merge.
 As the first thing in each of the seven steps below, run
 `stage.sh <step> --task <slug>` with the step's name (`workspace`, `understand`,
 `ask`, `plan`, `build`, `verify`, `deliver`). In step 1, pick the slug first (1.1) and run
-`stage.sh workspace --task <slug>` right after it. Run `stage.sh done --task <slug>`
-after the report. `/task-cost` shows the time and the cost of each step from these marks.
+`stage.sh workspace --task <slug>` right after it. After the report, update
+`<dir>/handoff.md`, then run `stage.sh done --task <slug>` and pass its `done:` line on
+(step 7). `/task-cost` shows the time and the cost of each step from these marks.
 Around every wait for the developer (each `AskUserQuestion`, the plan stop), run
 `stage.sh wait <reason> --task <slug>` before it and `stage.sh resume --task <slug>` after
 the answer.
@@ -29,6 +31,15 @@ time; briefs go to `<dir>/briefs/<name>.md`. Names: `inv-1`, `plan-review-1`, `d
 `agent.sh events <dir>/agents` is armed, and you answer their questions, handle blocks and
 steer drift as the commander rules ("Supervising and talking to workers") say, instead of waiting
 for their reports.
+
+## 0. Resume
+
+**Resume.** With `resume <file>`: read the handoff file; enter its worktree with
+`EnterWorktree` and the `name` it gives (from the main checkout); `<dir>` is its
+`.ship/<slug>/`; run `stage.sh <Next> --task <slug>` (`follow-up` is a stage name); read
+`task.md` and what the handoff's Open items name, nothing else up front; continue at the
+step Next names (verify: §6; follow-up: the developer's request, with §6 Triage and §7 for
+any change).
 
 ## 1. Workspace
 
@@ -100,7 +111,8 @@ One task is one branch in one worktree, shared by all its workers.
    fixes it. In a risky zone (step 6) also the threats, in `risks`: for each input from
    outside, secret or permission the change touches or builds on, how it can be abused (a
    hostile server or client, an oversized or malformed input, a race, a timeout) and what
-   the plan does about it.
+   the plan does about it. When it proposes a plan, it also writes the slice briefs
+   (`<dir>/briefs/dev-<slice>.md`).
 3. **Check it.** Open the `file:line` of each finding the plan rests on and of each risk to
    a criterion. A claim that does not hold: resume the investigator with the correction.
 
@@ -116,7 +128,7 @@ nothing. Decide the rest yourself and keep one line per decision. Run
 ## 4. Plan
 
 1. When the answers change the draft, resume the investigator with them (`inv-1-plan`) for
-   the final plan.
+   the final plan. `inv-1-plan` updates the plan and its slice briefs.
 2. Check the slices yourself: no file in two slices; shared files owned by one slice; each
    slice owns the tests and shared components that import its changed modules and must
    change (or a first shared slice does); each slice at most ~300 changed lines; interfaces
@@ -154,11 +166,14 @@ stop.
 Write `<dir>/task.md`: the request, the plan as agreed, the acceptance criteria. Then, wave
 by wave (a wave = the slices whose dependencies are committed, at most 5):
 
-1. Brief each slice's developer (`dev-<slice>`) by the brief format of the commander rules: owned
-   files, the files the other slices of the wave are changing, interfaces, tests first,
-   steps, commands, "do not", done when. Start the wave's developers in parallel, each with
+1. Read each slice's drafted brief `<dir>/briefs/dev-<slice>.md` and
+   correct it (the brief format of the commander rules; the wave's other files, the
+   `--grant` paths); it is the brief you send. A slice without one: write it yourself.
+   Start the wave's developers (`dev-<slice>`) in parallel, each with
    `--grant <path>` for the guarded files of its slice that the plan listed.
-2. As each one reports, check it (the commander rules, "Checking what comes back"): only its files
+2. As each one reports, run
+   `agent.sh check <dir>/agents <name>`, then read the diff of its owned files; check it (the
+   commander rules, "Checking what comes back"): only its files
    changed, the diff does what the brief asked, its tests ran and passed. Wrong or partial:
    a small exact fix (the commander rules) you make yourself; anything more goes back to it with a
    fix brief (`dev-<slice>-fix1`). Right: commit exactly its files (the commander rules, "Git in a worktree session").
@@ -195,7 +210,27 @@ Start the tester and the review at the same time; they only read the code.
    or with codex first, and if it stays partial write
    "review: partial (<provider>)" in the report. The output starts with
    trying/waiting/skipped lines; the answer follows the line that starts with `provider: `.
-3. **Triage.** Check every reviewer finding and every tester bug against the code yourself.
+3. **Triage.** When the tester and the reviews are back:
+   - Size S, or no finding and no bug: triage yourself as below.
+   - Otherwise write `<dir>/handoff.md` (the commander rules, "Handoff file"; Next: verify) and
+     run the verifier (`verify-1`; brief: `<dir>/briefs/verify-1.md`) with this brief:
+     Goal (a verdict per finding and bug, the proof of each criterion, fix briefs);
+     Context (the handoff; `task.md`; `<dir>/review.md`, `<dir>/security.md` when it exists;
+     `<dir>/agents/test-1.result.json` and `<dir>/evidence/`; the base ref);
+     You may write: `<dir>/briefs/fix-<slice>-<n>.md`, `<dir>/notes/verify-1.md`; Do not:
+     run tests or builds, change code, review again; Done when: report in the schema.
+   - **Spot-check every verdict**: open the `location` of each verdict (all of them in one
+     `sed -n` call per file), and the evidence of each criterion it marks `proven` that the
+     change is about; read each fix brief before you send it. Where you disagree, your verdict
+     wins: note it in the report.
+   - Then act: `small-exact-fix` as the commander rules say for a small exact fix;
+     `fix-brief` to the developer of that slice (`--resume <session> --name dev-<slice>-fix<n>`);
+     `ask-developer` with `AskUserQuestion` (under /auto-pilot: the decider); `new-item` into
+     the report; `decline` with its reason into the report's Review section. A real finding
+     that makes a criterion false is fixed in this task (as before). Run the tester again for
+     the affected criteria and the full check. One review round per task.
+
+   **Triaging yourself:** Check every reviewer finding and every tester bug against the code yourself.
    Real: a small exact fix yourself, or a fix brief to the developer of that slice (resume
    it) with the finding, where, and the fix; commit after checking. Fix only real bugs; a
    test-quality nit is declined unless cheap, and then batched into one brief. Not real:
@@ -275,6 +310,10 @@ declined and why; the AI reviewer of CI is listed here too, with each finding's 
 and `Workers` (the output of `agent.sh report <dir>/agents`, in the
 chat only). A checklist issue: tick the item and add `Part of #N`; the last one gets
 `Closes #N`.
+
+Update `<dir>/handoff.md` (Next: follow-up; the pull request; the open items), then run
+`stage.sh done --task <slug>` and pass its `done:` line on to the developer as the last line
+of the chat report.
 
 The developer merges. Never merge, never push to the default branch, never deploy.
 

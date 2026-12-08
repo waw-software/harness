@@ -72,7 +72,8 @@
               "interfaces": { "type": "string", "description": "signatures, types or contracts other slices rely on; each with the file:line of the existing code it builds on, or 'new'" },
               "tests_first": { "type": "array", "items": { "type": "string" } },
               "steps": { "type": "array", "items": { "type": "string" } },
-              "estimated_lines": { "type": "integer" }
+              "estimated_lines": { "type": "integer" },
+              "brief": { "type": "string", "description": "path of the drafted brief of this slice, when the brief asked for slice briefs" }
             }
           }
         }
