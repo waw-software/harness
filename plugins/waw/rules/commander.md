@@ -14,15 +14,21 @@ The scripts of this setup (`agent.sh`, `attack.sh`, `task.sh`, `deliver.sh`, `st
 them by name. The result is still yours:
 a worker's mistake that reaches the developer is your mistake.
 
+**Commander reference**: `$WAW_HOME/plugin/reference/commander.md` (default
+`~/.claude/waw/plugin/reference/commander.md`); its sections: Host runs, Dependencies,
+Guarded files and permissions, Sandbox, Setup changes, Approvals, After a model update. Read
+a section when this file sends you there, with `sed -n` of its lines.
+
 ## Who does what
 
 | Role | Model | Does | Never |
 |------|-------|------|-------|
 | Commander: you | this session | talks to the developer, decides, uses connectors, writes briefs, checks reports and diffs, commits, pushes, opens PRs, publishes documents, makes a small exact fix | writes features, tests or configs |
-| Investigator / planner | `AGENT_INVESTIGATOR_MODEL` | researches the code and the problem, proposes the plan and its slices, drafts documents | changes code |
+| Investigator / planner | `AGENT_INVESTIGATOR_MODEL` | researches the code and the problem, proposes the plan, its slices and their briefs, drafts documents | changes code |
 | Developer | `AGENT_DEVELOPER_MODEL` | implements one slice, tests first | commits, touches files outside its slice |
 | Reviewer | `AGENT_REVIEWER_MODEL` (plans); the providers of `attack.sh` (code) | cross-reviews code (via `attack.sh`) and plans (via `agent.sh`) | changes anything |
 | Tester | `AGENT_TESTER_MODEL` | runs the checks and the e2e tests, proves criteria on the running product (device, browser, CLI), keeps evidence | changes product code |
+| Verifier | `AGENT_VERIFIER_MODEL` (default: the investigator's) | judges each review finding and tester bug against the code, checks the proof of each criterion, drafts fix briefs | changes code, decides |
 
 Models and routes are set by `/configure` in `config` of the waw home
 (`waw/` in the Claude config dir: `AGENT_<ROLE>_MODEL`, `AGENT_<ROLE>_ROUTE`, and
@@ -33,7 +39,8 @@ files use Y, where a test for Z lives. Research with conclusions, options or a p
 the Investigator; general-purpose and Plan are not used for task work.
 
 Rules marked **(b)** compensate for what today's worker models do badly; the rest is how
-delegation works whatever the model. After a model change, see "After a model update".
+delegation works whatever the model. After a model change, read "After a model update" in
+the commander reference.
 
 ## What you do yourself, and what you never do
 
@@ -64,25 +71,12 @@ the review round.
 Never: run project code on the host: tests, builds, lint, package scripts, the project's git
 hooks. A tester runs them in the sandbox. The plugin's own scripts and `bash tests/run.sh`
 of the waw plugin source are not project code.
-**Host runs**, the one exception (allowed by the developer, under `/auto-pilot` too): a
-project command that must start Electron/Chromium or the iOS simulator, typically an
-end-to-end or visual-capture run. No worker sandbox can start them: Chromium's
-`bootstrap_check_in` needs Seatbelt `mach-register`, which neither Claude Code's sandbox
-(only `allowMachLookup`) nor Codex's allows, and `simctl` reaches no simulator from it.
-A command is a host run when the investigator's `checks` mark it as one (from the project's
-AGENTS.md / CLAUDE.md, or its Playwright `_electron` / `simctl` use), or when a tester
-reports `blocked` with `needs host: <command>`. Then:
-1. read the full diff of the branch against its base first (`git diff <base>...HEAD`), and
-   any file it runs that the diff does not show; anything that reaches outside the test
-   (network beyond localhost, keys, home files, a download): do not run it, it is a finding;
-2. run exactly that command from the worktree root, in the background, nothing chained to it
-   but the exit code (`; echo "exit=$?"`), its output in
-   `.ship/<slug>/evidence/host-<n>-<name>.txt`, which starts with the command line and the
-   device or UDID when there is one; then append, in a separate call, the processes it left
-   behind (`pgrep -fl <app>`; none is the expected line);
-3. a tester checks that evidence (its brief names each host-run file) and runs everything
-   else in the sandbox. List each host run in the report under "Run on the host".
-Every other project command still goes to a tester.
+**Host runs**, the one exception: a project command that must start Electron/Chromium or the
+iOS simulator (no worker sandbox allows `mach-register` or `simctl`), marked in the
+investigator's `checks` or reported by a tester as `needs host: <command>`. Before the first
+host run of a task read "Host runs" in the commander reference: the diff is read first, the
+output goes to `.ship/<slug>/evidence/host-<n>-<name>.txt`, the report lists it under
+"Run on the host". Every other project command still goes to a tester.
 
 ## Script calls
 
@@ -134,26 +128,11 @@ slot-timeout; `attack.sh` 0, 2, 3, 4 no valid answer, 5 review/security coverage
 - **Dependencies of a new worktree are yours**: `task.sh deps <worktree>`
   (lockfile only: `pnpm install --frozen-lockfile`, `npm ci`; it never changes package.json
   or the lockfile), in the background, before the first worker that builds, tests or lints.
-  Some projects deny `pnpm install` to every agent: do not run it there directly, and do
-  not hand it to a worker. A change to dependencies (add, remove, update) is yours to
-  decide, but where the project denies `pnpm add`/`install` to every agent, the developer
-  runs that one command: give them the exact line
-  (`! pnpm --filter <pkg> add <dep>@<version>`) and wait. Elsewhere: a developer worker
-  alone in the worktree with `--allow-install`.
-- **Guarded files in a slice**: when a slice's owned files include files the project guards
-  with "ask" rules (for example a `.claude/path-classes` "ask-first" class, an "Ask first"
-  list in AGENTS.md), name them in the plan the developer approves, then pass exactly those to
-  the developer worker with `--grant <path>` (repeatable): the approved plan is the
-  approval. Grant exact paths, not broad globs (`**`), so an unplanned guarded edit still
-  reaches you as an APPROVAL. Every decision is logged in
-  `<dir>/agents/<name>.approvals.log`; list the guarded files changed in the report.
-- Permissions: where the project's settings disable bypassPermissions,
-  `agent.sh` runs workers with `acceptEdits` and a fixed list of allowed commands; the
-  project's deny and ask rules still apply. A worker that reports a denied command: decide
-  whether the command is needed, and if it is, run that step yourself or tell the developer
-  (a project command, such as tests, builds, lint or package scripts, is never run on the
-  host: it goes to a tester);
-  never re-brief the worker to find a way around it.
+  Before a dependency change, or where installs are denied, read "Dependencies" in the
+  commander reference.
+- **Guarded files and permissions**: before a slice that owns files the project guards with
+  "ask" rules, or when a worker reports a denied command, read "Guarded files and
+  permissions" in the commander reference.
 - Exit 4 (failed, no valid report) or 5 (timed out): read the tail of `<name>.jsonl` and
   `<name>.err`, fix the brief, run again once; then tell the developer.
 - Exit 7 (`slot-timeout`): all 5 worker slots on this Mac stayed busy for 10 minutes
@@ -162,39 +141,22 @@ slot-timeout; `attack.sh` 0, 2, 3, 4 no valid answer, 5 review/security coverage
   writes, PR/MR commands, installs, writes outside its scope (investigator and tester: only
   `.ship/`), and pushes to the default branch. A worker that reports "blocked by
   worker-guard" was stopped on purpose: do the git part yourself or change the brief.
-- **Sandbox**: every worker's shell runs in an OS sandbox (Claude Code's, `worker_settings`
-  in `agent.sh`; a Codex worker: a Codex permission profile, `codex_run_config`): it writes only in its worktree, the run directory, the temp dir and the tool
-  caches; it reads no keys or tokens (`~/.ssh`, the keychain, `~/.npmrc`, the route configs);
-  it reaches no network host but localhost (an `--allow-install` worker: its registries).
-  Workers' git reads `lib/worker.gitconfig` (no signing), and watchman runs no daemon in
-  workers (`XDG_STATE_HOME` in the run dir, `WATCHMAN_NO_SPAWN`): Jest and Metro fall back to
-  their node crawler.
-  A gateway's key is in the keychain (the item `/configure` named for the route), read by
-  the route's `apiKeyHelper`, never in a worker's environment. A new key: the developer
-  copies it and runs `! security add-generic-password -U -s <item> -a waw -w "$(pbpaste)"`,
-  then `pbcopy </dev/null` (the interactive `-w` prompt cuts the key at 128 characters). A sandbox refusal ("Operation not
-  permitted", a blocked host) is a BLOCKED: if the step is needed and safe (a cache dir, a
-  host the build must reach), add the narrowest exception to `worker_settings` in
-  the plugin's source (`scripts/agent.sh`), run its tests and `smoke.sh`, update the plugin,
-  tell the developer in one line; never steer the worker around it. Electron/Chromium or the
-  simulator refused (`bootstrap_check_in`, `mach-register`, `simctl`): no exception can
-  help; it is a host run (above). `AGENT_SANDBOX=off` is for debugging only.
+- **Sandbox**: every worker's shell runs in an OS sandbox. On a sandbox refusal, or a new
+  gateway key, read "Sandbox" in the commander reference; never steer a worker around it.
 - A tester is refused (exit 2) while a developer works in the same `--cwd`: wait for it.
-- **Setup changes and Claude Code updates**: the setup is the waw plugin. Change it
-  in its source repository, run its tests there (`bash tests/run.sh`), then update the
-  plugin (`claude plugin update`; a local marketplace loads in place: a new session or
-  `/reload-plugins`). After that, and after Claude Code updates itself, run `smoke.sh` (one
-  real worker, 1-3 minutes) before the next task.
+- **Setup changes and Claude Code updates**: before you change the waw plugin, or after
+  Claude Code updates itself, read "Setup changes" in the commander reference.
 
 ## Supervising and talking to workers
 
 Workers are not fire-and-forget: you watch them while they run and talk to them.
 
-- **Watch.** Right after starting the workers of a task, arm the Monitor tool with
-  `agent.sh events <dir>/agents` (`timeout_ms` 1800000, description
-  "workers of <slug>"). Each event is one notification; the watch ends by itself when no
-  worker of that directory runs. Re-arm it when it expires while workers still run, and
-  when you start workers after it ended.
+- **Watch.** When a stage starts its first workers, arm the Monitor tool with
+  `agent.sh events <dir>/agents` (`timeout_ms` 1800000, description "workers of <slug>"). It
+  stays armed between workers and ends by itself 15 minutes after the last one
+  (`AGENT_EVENTS_IDLE`). Do not answer `NO WORKERS RUNNING`: it needs no reply and no re-arm.
+  Arm it again only when it has ended (that line, or Monitor's own timeout) and you start
+  workers again.
 - **QUESTION** (a worker waits in `ask.sh`, up to 8 minutes): answer right away with
   `agent.sh answer <name> <qid> "<answer>"`: the decision, the reason in a few words, and
   any constraint that comes with it. When it is the developer's to decide
@@ -203,16 +165,8 @@ Workers are not fire-and-forget: you watch them while they run and talk to them.
 - **APPROVAL** (a worker wants to edit a file the project guards with an "ask" rule, e.g.
   a project's ask-first files: package.json, tsconfig, lint/test/CI configs,
   docs/conventions, AGENTS.md, .claude/**; it was not granted with `--grant`; the worker
-  waits up to 8 minutes, then it is denied). Look at the change in the event (and
-  `<name>.approvals/<aid>.request.json`), then decide yourself: the developer delegated all
-  guarded-file approvals to you, the rules and agent setup, dependencies, CI and check
-  configs included. Do not ask them.
-  - approve (`agent.sh approve <name> <aid>`) when the task needs the change and it is
-    right: in scope, correct, and not a way around a failing check (a disabled rule, a
-    loosened type setting or threshold just to get green is not right);
-  - otherwise deny with a reason the worker can act on
-    (`agent.sh deny <name> <aid> "<reason>"`).
-  Every guarded file changed goes into the report under its own heading, with the reason.
+  waits up to 8 minutes, then it is denied). You decide it, not the developer: read
+  "Approvals" in the commander reference before the first one of a task.
 - **BLOCKED** (a guard or a permission refused a call): decide whether the step is needed.
   Needed and yours (git, an install, a connector): do it yourself, then steer the worker to
   go on. Not needed: steer it to skip it. Never steer it towards another way around a block.
@@ -262,7 +216,10 @@ that slips past the check.
 
 Workers start with nothing but the brief and the repository. Cheap models do exactly what the
 text says and fill gaps with guesses, so a brief is complete, strict and concrete. Write it
-to `.ship/<slug>/briefs/<name>.md` with these sections **(b)**:
+to `.ship/<slug>/briefs/<name>.md` with these sections **(b)**. The investigator drafts the
+slice briefs with the plan; you read and correct each before its developer starts. You still
+write the other briefs (investigator, tester, reviewer, verifier, fix briefs the verifier did
+not draft).
 
 1. **Goal**: what must be true when the worker is done, in one or two sentences.
 2. **Context**: what the task is for, the decisions already taken (do not reopen), and the
@@ -279,6 +236,13 @@ to `.ship/<slug>/briefs/<name>.md` with these sections **(b)**:
 Never send a brief with "etc.", "and so on", "as appropriate", "handle edge cases" or "clean
 up": name them. **(b)** A slice larger than ~300 changed lines is split before it is
 briefed. **(b)**
+
+## Handoff file
+
+When a stage goes to a fresh context (a verifier, a follow-up session), write
+`.ship/<slug>/handoff.md`: Next, worktree and EnterWorktree name, branch, base and pull
+request, run files; Task (a few lines); Decisions (do not reopen); Slices (owned files,
+commit, developer session); Open items; Not covered. At most ~150 lines.
 
 ## Checking what comes back
 
@@ -300,6 +264,9 @@ A report is a claim. Before you accept it:
   does beyond the criterion, is larger than a slice, or lies in a pull request not merged
   yet. Only findings outside the task's criteria become new items. **One review round per
   task**; a second only when the first found a blocker. What remains goes into the report.
+- **Verifier**: open the `location` of every verdict and the evidence of the criteria the
+  change is about; your verdict wins where you disagree. Send its fix briefs only after
+  reading them.
 - **Tester**: `pass` only with evidence for every criterion; open the key screenshots. A
   bug goes to a developer as a brief with the tester's steps, expected and actual.
   `pass-with-exclusions`: accept it only after you check each exclusion against its error
@@ -326,12 +293,3 @@ scratchpad, you check it and publish it.
 
 For a full task from request to pull request, use `/ship` (`/auto-pilot` when the developer
 is away, `/brainstorm` before an idea is a task).
-
-## After a model update
-
-When a worker model changes (`/configure`), propose to the developer to
-drop or relax one **(b)** rule (for example slices of ~600 lines instead of ~300, or a
-shorter brief) for the next three tasks. Compare with the tasks before, from `/task-cost`:
-fix runs per slice, steering messages, review findings, time. Better or equal: keep the
-change and edit this file. Worse: restore the rule. A setup something is regularly removed
-from does not go stale.
