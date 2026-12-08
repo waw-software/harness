@@ -12,8 +12,8 @@
 #   package installs and removals (pnpm/npm/yarn/npx install-like commands, brew, pip),
 #     unless AGENT_ALLOW_INSTALL=1
 #   rm on a path outside AGENT_SCOPE (an absolute path elsewhere, ~, ..)
-#   Edit/Write outside AGENT_SCOPE; investigator and tester may write only under
-#     AGENT_SCOPE/.ship/ or AGENT_RUN_DIR
+#   Edit/Write outside AGENT_SCOPE and AGENT_TASK_DIR; investigator and tester may write only
+#     under AGENT_SCOPE/.ship/, AGENT_RUN_DIR or AGENT_TASK_DIR (the run's `.ship/<slug>`)
 #
 # Input: the hook JSON on stdin. Exit 0 allows, exit 2 blocks with the reason on stderr.
 # A pattern match on the command text, not a shell parser: it stops accidents, not evasion.
@@ -136,6 +136,14 @@ protected_write() {
 
 # ------------------------------------------------------------------ file tools
 
+# own_dir <dir>: the dir is set and is its own physical path (a link that redirects it allows nothing)
+own_dir() {
+  local p
+  [ -n "${1:-}" ] || return 1
+  p=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+  [ "$p" = "${1%/}" ]
+}
+
 case $tool in
   Edit | Write | NotebookEdit | MultiEdit)
     file=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""' 2>/dev/null)
@@ -144,6 +152,7 @@ case $tool in
     if protected_write "$file"; then
       block "a write to $file" "Project settings and hooks run code for the next worker: the commander changes them."
     fi
+    scratch_hint="Scratch files go to ${AGENT_TASK_DIR:-$scope/.ship}/scratch/${AGENT_NAME:-<your name>}/, not \$TMPDIR or /tmp."
     case $AGENT_ROLE in
       investigator | tester | reviewer)
         # .ship must stay inside the scope, the run dir must be its own physical path:
@@ -151,14 +160,16 @@ case $tool in
         run_phys=
         [ -n "${AGENT_RUN_DIR:-}" ] && run_phys=$(cd "$AGENT_RUN_DIR" 2>/dev/null && pwd -P)
         if { inside_physical "$scope/.ship" "$scope" && inside_physical "$file" "$scope/.ship"; } ||
-          { [ -n "$run_phys" ] && [ "$run_phys" = "${AGENT_RUN_DIR%/}" ] && inside_physical "$file" "$AGENT_RUN_DIR"; }; then
+          { [ -n "$run_phys" ] && [ "$run_phys" = "${AGENT_RUN_DIR%/}" ] && inside_physical "$file" "$AGENT_RUN_DIR"; } ||
+          { own_dir "${AGENT_TASK_DIR:-}" && inside_physical "$file" "$AGENT_TASK_DIR"; }; then
           exit 0
         fi
-        block "a write to $file" "A $AGENT_ROLE writes only run files under $scope/.ship/ (notes, drafts, evidence)."
+        block "a write to $file" "A $AGENT_ROLE writes only run files under $scope/.ship/ (notes, drafts, evidence). $scratch_hint"
         ;;
       *)
         inside_physical "$file" "$scope" && exit 0
-        block "a write to $file" "Write only inside the task's working directory $scope, and only the files your brief gives you."
+        own_dir "${AGENT_TASK_DIR:-}" && inside_physical "$file" "$AGENT_TASK_DIR" && exit 0
+        block "a write to $file" "Write only inside the task's working directory $scope, and only the files your brief gives you. $scratch_hint"
         ;;
     esac
     ;;
