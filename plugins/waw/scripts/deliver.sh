@@ -12,7 +12,8 @@
 #       branches from the GitLab/GitHub API), and any force: a push the remote rejects as
 #       non-fast-forward fails; never retried with force.
 #       One exception: DELIVER_PUSH_DEFAULT_REPOS="host/owner/repo ..." in <waw home>/config
-#       (lower-case keys, from remote.origin.url) lets this plain push, and no other command,
+#       (case ignored; matched against origin's push URL, `git remote get-url --push origin`,
+#       which is where the push goes) lets this plain push, and no other command,
 #       push the default branch of a listed repository; check says so.
 #   deliver.sh push --force-with-lease
 #       The one force form: move origin/<branch> to the current HEAD with a lease pinned to
@@ -129,8 +130,10 @@ default_allowed() {
   local cfg list
   cfg=$(waw_home)/config
   [ -f "$cfg" ] || return 1
-  list=$(sed -n 's/^[[:space:]]*DELIVER_PUSH_DEFAULT_REPOS="\([^"]*\)"[[:space:]]*$/\1/p' "$cfg" | tail -n 1)
-  key=$(repo_key "$(git config --get remote.origin.url || true)")
+  list=$(sed -n 's/^[[:space:]]*DELIVER_PUSH_DEFAULT_REPOS="\([^"]*\)"[[:space:]]*$/\1/p' "$cfg" | tail -n 1 |
+    tr '[:upper:]' '[:lower:]')
+  # The URL the push goes to: pushurl and pushInsteadOf/insteadOf applied, not remote.origin.url.
+  key=$(repo_key "$(git remote get-url --push origin 2>/dev/null || true)")
   [ -n "$key" ] || return 1
   case " $list " in *" $key "*) ;; *) return 1 ;; esac
   [ "$branch" = "$(default_branch)" ]

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # tests/deliver-default.test.sh: deliver.sh push of the default branch of a repository listed
 # in DELIVER_PUSH_DEFAULT_REPOS (<waw home>/config). Sourced by tests/run.sh into a fresh
-# subshell (TEST_ROOT, SETUP_UNDER_TEST, helpers). origin's url names a repository that is
-# never contacted; its pushurl is a bare repo under TEST_ROOT. glab and gh are fakes that
-# report no protected branches. No network, no live files.
+# subshell (TEST_ROOT, SETUP_UNDER_TEST, helpers). origin's url names a repository on
+# example.com; GIT_SSH is a fake that serves any ssh URL from the case's bare repo under
+# TEST_ROOT (FAKE_BARE). glab and gh are fakes that report no protected branches. No network,
+# no live files.
 set -u
 
 DELIVER=$SETUP_UNDER_TEST/deliver.sh
@@ -22,6 +23,17 @@ EOF
   chmod 755 "$TEST_ROOT/bin/$forge_cli"
 done
 
+# git runs: <fake-ssh> [-o ...] [-p port] <host> "git-receive-pack '<path>'"
+cat >"$R/fake-ssh" <<'EOF2'
+#!/bin/sh
+for a; do last=$a; done
+exec "${last%% *}" "$FAKE_BARE"
+EOF2
+chmod 755 "$R/fake-ssh"
+export GIT_SSH=$R/fake-ssh
+# run.sh allows only file://; ssh here is the fake above, which never leaves TEST_ROOT.
+export GIT_ALLOW_PROTOCOL=file:ssh
+
 allow() { printf 'DELIVER_PUSH_DEFAULT_REPOS="%s"\n' "$*" >"$WAW_HOME/config"; }
 
 new_case() { # new_case <name>: bare origin with main, a clone one commit ahead of it
@@ -34,7 +46,7 @@ new_case() { # new_case <name>: bare origin with main, a clone one commit ahead 
   git -C "$C/clone" push -q -u origin main
   git -C "$C/clone" remote set-head origin main
   git -C "$C/clone" config remote.origin.url "$URL"
-  git -C "$C/clone" config remote.origin.pushurl "$C/origin.git"
+  export FAKE_BARE=$C/origin.git
   git -C "$C/clone" commit -q --allow-empty -m more
   BEFORE=$(osh refs/heads/main)
 }
@@ -153,6 +165,35 @@ case_key_normalisation() {
   assert_contains "$err" "is protected"
 }
 
+case_pushurl_decides() {
+  # The list is matched against where the push goes, not against remote.origin.url.
+  new_case pushurl
+  allow "$KEY"
+  git -C "$C/clone" config remote.origin.pushurl git@example.com:acme/other.git
+  dsh push
+  assert_eq "$rc" 3 "a listed url with an unlisted pushurl"
+  assert_contains "$err" "is protected"
+  assert_eq "$(osh refs/heads/main)" "$BEFORE" "bare unchanged"
+}
+
+case_push_instead_of_decides() {
+  new_case insteadof
+  allow "$KEY"
+  git -C "$C/clone" config url.git@example.com:acme/other.git.pushInsteadOf "$URL"
+  dsh push
+  assert_eq "$rc" 3 "a listed url rewritten by pushInsteadOf"
+  assert_contains "$err" "is protected"
+  assert_eq "$(osh refs/heads/main)" "$BEFORE" "bare unchanged"
+}
+
+case_list_case_is_ignored() {
+  new_case listcase
+  allow "Example.COM/Acme/App"
+  dsh push
+  assert_eq "$rc" 0 "an upper-case list entry ($err)"
+  assert_eq "$(osh refs/heads/main)" "$(head_of)" "bare main has the commit"
+}
+
 case_check_reports_the_allowance() {
   new_case check
   allow "$KEY"
@@ -171,5 +212,8 @@ case_non_fast_forward_is_not_forced
 case_commit_on_default_stays_refused
 case_mr_from_default_stays_refused
 case_key_normalisation
+case_pushurl_decides
+case_push_instead_of_decides
+case_list_case_is_ignored
 case_check_reports_the_allowance
 printf 'deliver-default.test.sh: all cases passed\n'
