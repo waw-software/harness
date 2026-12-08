@@ -3,8 +3,8 @@
 In Claude Code, a skill is a set of instructions that a plugin adds and that you start with a
 slash command, such as `/ship`. The waw plugin adds six. In all of them the main session is the
 **commander**: it talks to you, decides, writes briefs for sandboxed **workers**
-(`investigator`, `developer`, `reviewer`, `tester`), checks what they deliver, and does the git
-work itself. How the roles, the sandbox, the guards and the routes work is explained in
+(`investigator`, `developer`, `reviewer`, `tester`, `verifier`), checks what they deliver, and
+does the git work itself. How the roles, the sandbox, the guards and the routes work is explained in
 [PLUGIN_OVERVIEW.md](PLUGIN_OVERVIEW.md); install and update are in the
 [root README](../../README.md) and the [plugin README](../../plugins/waw/README.md).
 
@@ -54,7 +54,9 @@ only that part changes and the rest of the current config stays:
    "As in your setup" (GPT for most roles on the ChatGPT subscription, Claude Sonnet as the
    developer), "Cheaper developer" (GLM or DeepSeek as the developer, on OpenCode Go when
    you have it), "Claude only" (no second model family, so a weaker review). You can also
-   name models in your own words; it maps them to exact ids and confirms.
+   name models in your own words; it maps them to exact ids and confirms. Each option also
+   names a model for the verifier; that role is optional and otherwise runs on the
+   investigator's model and route.
 3. **Routes.** For each role whose model can run through more than one available route, it
    asks which one, with the cost of each (subscription, price per 1M tokens, or "needs a key
    first"). Subscriptions are always offered first. For the review it proposes an order of
@@ -131,7 +133,8 @@ You answer the questions that are yours and approve the plan; after that it work
 pull request without stopping.
 
 **How to start it.** `/ship <task>`: a task in your words, an issue (`#N`), a Jira key or a
-URL; or nothing right after `/brainstorm`.
+URL; or nothing right after `/brainstorm`. `/ship resume <path of handoff.md>` continues a
+task in a new session.
 
     /ship show the build number in the About screen
     /ship PROJ-123
@@ -148,7 +151,8 @@ its time and cost.
    Jira, connectors) into `.ship/<slug>/context/`. For M and L an `investigator` reports how
    the code works today, the risks, what in the code underneath can break the criteria (in
    a risky zone also the threats), how the project is checked, open questions and a draft
-   plan; the commander checks the findings the plan rests on.
+   plan; the commander checks the findings the plan rests on. With a plan, the investigator
+   also drafts a brief per slice.
 3. **Ask, once.** One round of questions, only those that are yours. Nothing open: no
    questions.
 4. **Plan.** For L, a `reviewer` worker reviews the plan first (in a risky zone also for
@@ -159,14 +163,17 @@ its time and cost.
    big for one readable pull request is split into parts written as a checklist in one
    issue; `/ship #N` takes the next unchecked part.
 5. **Build.** It writes `.ship/<slug>/task.md`. `developer` workers build the slices, up to
-   five in parallel when they share no file, tests first. The commander checks each diff,
+   five in parallel when they share no file, tests first, from the drafted briefs, which the
+   commander reads and corrects. It checks each result (`agent.sh check`, then the diff),
    sends wrong work back to the same worker, and commits each slice.
 6. **Verify.** A `tester` runs the project's full check and the end-to-end specs and proves
    each criterion on the running product, keeping evidence in `.ship/<slug>/evidence/`. At
    the same time a model of another family reviews the code (`attack.sh --role review`,
-   output in `.ship/<slug>/review.md`; in a risky zone also a security review). The commander
-   checks every finding and every bug against the code; real ones are fixed, the rest are
-   declined with a reason. A finding that breaks a criterion of this task is fixed here,
+   output in `.ship/<slug>/review.md`; in a risky zone also a security review). Above size S,
+   when there are findings or bugs, a `verifier` worker judges each one against the code,
+   checks the proof of each criterion and drafts the fix briefs, and the commander
+   spot-checks every verdict; otherwise the commander checks them itself. Real ones are
+   fixed, the rest are declined with a reason. A finding that breaks a criterion of this task is fixed here,
    even in code of an earlier pull request; you are asked first when that fix changes more
    than the criterion, is larger than a slice, or lies in a pull request not merged yet.
    Only findings outside the task's criteria become new items. Documents the change made
@@ -175,7 +182,8 @@ its time and cost.
    pull request (GitHub) or merge request (GitLab) with `deliver.sh mr`. It watches CI to the
    end. A red job goes to a developer worker (two rounds at most). Comments of an AI reviewer
    in CI are checked and shown to you all at once, each with a verdict; none is applied
-   without you.
+   without you. It then updates `.ship/<slug>/handoff.md`, and its report ends with the
+   `/ship resume <file>` line for follow-up in a new session.
 
 **What it asks you.** The questions of step 3, once, and the plan in step 4. That plan is
 the only planned stop. After your "ok" it stops only when the task turns out different from

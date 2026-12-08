@@ -50,7 +50,8 @@ the same working directory, so:
   `.ship/<slug>/briefs/dev-<slice id>.md`, and list them in `files_written` and in the
   slice's `brief`. Sections, in this order: 1. **Goal** (one or two sentences); 2. **Context**
   (what the task is for, the decisions taken, the files to read first); 3. **Files you own**
-  (exact paths; name the files the other slices of the same wave change); 4. **Interfaces**
+  (exact paths; name the files the other slices of the same wave change in a paragraph that
+  starts "At the same time:"); 4. **Interfaces**
   (exact signatures, with the `file:line` they build on); 5. **Tests first** (file, case names,
   what each asserts); 6. **Steps** (numbered, naming functions and existing code); 7. **Commands**
   (the exact commands and what passing means); 8. **Do not** (the tempting neighbour changes);

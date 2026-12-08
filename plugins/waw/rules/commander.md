@@ -88,6 +88,7 @@ From each script's header; `<script> --help` is not needed.
     agent.sh answer <name> [<qid>] <text...> | approve <name> [<aid>] [<note...>] | deny <name> [<aid>] <reason...>
     agent.sh steer <name> <text...> | stop <name> | events <run dir> | questions [<run dir>] | approvals [<run dir>]
     agent.sh ps | log <name|file.jsonl> [-f] | count | models | report <dir> | sandbox-check
+    agent.sh check <run dir> <name> [--cwd <dir>]
     attack.sh --role review|security [--task <file>] [--base <ref>] [--repo <dir>] [--max-bytes <n>]
     attack.sh --role decide --question <file> [--task <file>]
     attack.sh --check-config
@@ -138,8 +139,8 @@ slot-timeout; `attack.sh` 0, 2, 3, 4 no valid answer, 5 review/security coverage
 - Exit 7 (`slot-timeout`): all 5 worker slots on this Mac stayed busy for 10 minutes
   (`AGENT_SLOT_WAIT_SECONDS`); no model ran. Check `agent.sh ps`, then run it again once.
 - Guards: every worker runs with `bypassPermissions` inside its `--cwd`; a hook blocks git
-  writes, PR/MR commands, installs, writes outside its scope (investigator and tester: only
-  `.ship/`), and pushes to the default branch. A worker that reports "blocked by
+  writes, PR/MR commands, installs, writes outside its scope (investigator, tester, reviewer
+  and verifier: only `.ship/` and the run and task directories), and pushes to the default branch. A worker that reports "blocked by
   worker-guard" was stopped on purpose: do the git part yourself or change the brief.
 - **Sandbox**: every worker's shell runs in an OS sandbox. On a sandbox refusal, or a new
   gateway key, read "Sandbox" in the commander reference; never steer a worker around it.
@@ -225,7 +226,9 @@ not draft).
 2. **Context**: what the task is for, the decisions already taken (do not reopen), and the
    files to read first (paths of context, notes, the investigator's findings, the code).
 3. **Files you own** (developer) / **You may write** (others): exact paths. Nothing else
-   changes. Name the files that other workers are changing at the same time.
+   changes. Name the files that other workers are changing at the same time in a paragraph of
+   their own that starts with "At the same time:" (`agent.sh check` does not count them as
+   owned).
 4. **Interfaces**: exact signatures, types, props, endpoints the slice must provide or use.
 5. **Tests first** (developer): file, case names, what each asserts.
 6. **Steps**: numbered, concrete, naming the functions and existing code to reuse.
@@ -247,8 +250,10 @@ commit, developer session); Open items; Not covered. At most ~150 lines.
 ## Checking what comes back
 
 A report is a claim. Before you accept it:
-- **Developer**: `git status` and `git diff --stat` show only its owned files (anything else:
-  send it back); read the diff; its `commands_run` passed; `out_of_scope_needs` and
+- **Developer**: `agent.sh check <dir>/agents <name>` shows its status, failed commands,
+  concerns, out-of-scope needs and its owned files against the worktree's changes; any
+  `OUTSIDE` line: send it back. Then read the diff of its owned files (`git diff -- <files>`);
+  its `commands_run` passed; `out_of_scope_needs` and
   `concerns` are handled (another slice, a decision, or the developer). Then commit exactly
   its files (`deliver.sh commit` with the owned files as paths; never all files while others work), message in the
   project's style.

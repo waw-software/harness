@@ -12,7 +12,7 @@ the plugin are covered in the [root README](../../README.md) and the
 You talk to one Claude Code session only: the **commander**. It understands the request,
 asks you what only you can decide, plans the work and hands it out to **workers**: separate,
 sandboxed Claude Code or Codex sessions, each in a role (investigator, developer, reviewer,
-tester) and each on the model and route you picked with `/configure`. The commander checks
+tester, verifier) and each on the model and route you picked with `/configure`. The commander checks
 every result, commits, has the code reviewed by a model of another family, and opens the
 pull request. You read the plan before the work, the report after it, and you merge.
 
@@ -42,6 +42,7 @@ default `~/.claude`.
 |------|---------|
 | Skills | The slash commands: `/configure`, `/ship`, `/auto-pilot`, `/brainstorm`, `/task-cost`, `/retro`. See [SKILLS.md](SKILLS.md). |
 | Rules in `<config>/rules/waw/` | `commander.md` (how the main session commands), `git-delivery.md` (GitHub and GitLab delivery), and optionally `decisions.md` (what to ask you) and `jira-tickets.md` (read a Jira ticket with all its attachments). `/configure` copies them there; the session-start hook keeps the copies current, so do not edit them in place. |
+| Commander reference | `reference/commander.md` in the plugin: the rarely needed parts of the commander rules (host runs, dependencies, guarded files, sandbox, setup changes, approvals, model updates). It is not loaded with every call; the commander reads a section when it needs it. |
 | Hooks | A push guard on every Bash call (no merges, no force pushes, no pushes to the default branch), worktrees in `~/worktrees/<repo>/<name>`, and a short note at session start naming the models and routes. |
 | Scripts on the PATH | `agent.sh` (start and talk to workers), `attack.sh` (code review and `/auto-pilot` decisions), `task.sh` (worktree, dependencies, time limit), `deliver.sh` (commit, push, pull request), `stage.sh` (time and cost per stage), `retro.sh` (history), `smoke.sh` (end-to-end check of the worker setup), `configure.sh` (the engine of `/configure`). |
 | Status line | One line with the model, context use, plan limits, cost, branch, the number of running workers and whether the session is sandboxed. Optional, chosen in `/configure`. |
@@ -55,10 +56,11 @@ What changes on install and after `/configure` is listed in
 | Role | Model setting | Does | Never |
 |------|---------------|------|-------|
 | Commander | this session | talks to you, decides, uses connectors (Jira, Slack, Google, Figma, ...), writes briefs, checks reports and diffs, commits, pushes, opens pull requests, publishes documents, makes a small exact fix | writes features, tests or configs |
-| Investigator / planner | `AGENT_INVESTIGATOR_MODEL` | researches the code and the problem, finds how the project is checked, proposes the plan and its slices, drafts documents | changes code |
+| Investigator / planner | `AGENT_INVESTIGATOR_MODEL` | researches the code and the problem, finds how the project is checked, proposes the plan, its slices and their briefs, drafts documents | changes code |
 | Developer | `AGENT_DEVELOPER_MODEL` | implements one slice, tests first | commits, touches files outside its slice |
 | Reviewer | `AGENT_REVIEWER_MODEL` for plans; the providers of `attack.sh` for code | reviews the plan (as a worker) and the code (one call through `attack.sh`) | changes anything |
 | Tester | `AGENT_TESTER_MODEL` | runs the checks and the e2e tests, proves each acceptance criterion on the running product (device, browser, CLI), keeps evidence | changes product code |
+| Verifier | `AGENT_VERIFIER_MODEL` (default: the investigator's) | judges each review finding and tester bug against the code, checks the proof of each criterion, drafts fix briefs | changes code, decides |
 
 A few things follow from this split:
 
@@ -93,10 +95,15 @@ stages; [SKILLS.md](SKILLS.md) describes each step.
 | workspace | A slug for the task, a branch named the way the project names branches, a new worktree, the run directory, dependencies installed from the lockfile in the background. |
 | understand | The commander gathers context (connectors, the issue) and briefs the investigator, which reads the code and reports how things are now and how the project is checked. |
 | ask | One round of questions, only those that are yours to decide (`decisions.md`). |
-| plan | The investigator proposes slices; a plan reviewer checks them; you see a short plan and answer "ok" or correct it. This is the one planned stop. |
-| build | Developers implement the slices, in parallel where they own disjoint files; the commander checks and commits each slice. |
-| verify | A tester proves the criteria while a model of another family reviews the diff; real findings go back to developers. |
-| deliver | The report becomes the pull request description; the commander pushes, opens the pull request, watches CI and reads the CI reviewer's comments. |
+| plan | The investigator proposes slices and drafts their briefs; a plan reviewer checks the plan; you see a short plan and answer "ok" or correct it. This is the one planned stop. |
+| build | Developers implement the slices from the briefs the commander has read and corrected, in parallel where they own disjoint files; the commander checks and commits each slice. |
+| verify | A tester proves the criteria while a model of another family reviews the diff. Above size S, when there are findings or bugs, a verifier judges them in a fresh context and the commander spot-checks every verdict; real findings go back to developers. |
+| deliver | The report becomes the pull request description; the commander pushes, opens the pull request, watches CI, reads the CI reviewer's comments and updates the handoff file for a follow-up. |
+
+**Follow-up in a new session.** `.ship/<slug>/handoff.md` records the next step, the
+worktree, branch and pull request, the decisions, the slices and the open items.
+`stage.sh done` prints the line `/ship resume <path of handoff.md>`; run it in a new session
+for pull request comments, CI or changes, so they do not carry the whole task's context.
 
 **One worktree per task.** `task.sh open` creates `~/worktrees/<repo>/<slug>` on a new
 branch from `origin/<default branch>` (inside Orca, Orca creates the workspace instead). All
@@ -115,6 +122,8 @@ never committed:
 | `evidence/` | the tester's outputs and screenshots, and the host-run files |
 | `review.md`, `security.md` | the output of the code review |
 | `mr.md` | the report, which becomes the pull request description |
+| `handoff.md` | what a fresh context (the verifier, a follow-up session) starts from |
+| `scratch/<name>/` | a worker's scratch files |
 
 **Slices with disjoint files.** The plan splits the work into slices of about 300 changed
 lines at most. Each slice lists the files it owns, and no file belongs to two slices; a
@@ -160,7 +169,9 @@ left for you instead of taken, and the report starts with "Decided without you".
 ## 5. Talking to workers
 
 Workers are not fire-and-forget. While they run, the commander follows
-`agent.sh events .ship/<slug>/agents`, which prints one line for each event that needs it:
+`agent.sh events .ship/<slug>/agents`, which prints one line for each event that needs it.
+The watch stays armed between workers and ends 15 minutes after the last one
+(`AGENT_EVENTS_IDLE`, in seconds, default 900):
 
 | Event | Meaning | What the commander does |
 |-------|---------|-------------------------|
@@ -179,6 +190,11 @@ The commander's tools for a running worker:
 - `agent.sh stop <name>` ends it now (status `stopped`).
 - `agent.sh run ... --resume <session id> --name <name>-fix1` sends feedback on a finished
   report to the same worker, which keeps its context and costs less than a new one.
+
+For a finished worker, `agent.sh check .ship/<slug>/agents <name>` shows its status, failed
+commands, concerns, out-of-scope needs and the files its brief owns against the worktree's
+changes (`OUTSIDE` marks a file it touched and does not own). It never says "ok": the
+commander still reads the diff.
 
 What you can look at yourself while a task runs:
 
@@ -201,15 +217,20 @@ text and stop accidents.
 sandbox (Seatbelt on macOS, bubblewrap on Linux); a Codex worker gets the same limits from
 a Codex permission profile. A worker:
 
-- writes only in its worktree, the run directory, the temp directory and the tool caches
-  (`~/Library/Caches`, `~/.cache`);
+- writes only in its worktree, the run directory, the task directory (`.ship/<slug>/`, in
+  `AGENT_TASK_DIR`), the temp directory and the tool caches (`~/Library/Caches`, `~/.cache`);
 - cannot read keys and tokens: `~/.ssh`, the keychain, `~/.npmrc`, `~/.aws`, `~/.config/gh`,
   `~/.config/glab-cli`, the Codex and opencode logins, shell histories, browser profiles,
   and the settings and logins of the worker routes themselves;
 - reaches no network host but localhost (tests can still start servers); a worker started
   with `--allow-install` also reaches its package registries;
 - uses its own git config without commit signing, and a private watchman state (Jest and
-  Metro fall back to their node crawler).
+  Metro fall back to their node crawler);
+- without `--allow-install`, gets an empty npm user config, so npm and pnpm do not warn
+  about the unreadable `~/.npmrc`.
+
+A worker's prompt names its working, run and task directories and a scratch directory
+(`.ship/<slug>/scratch/<name>/`). Workers search with `rg`, not with Grep or Glob tools.
 
 If the sandbox is not available, the worker does not start without it. A sandbox refusal
 ("Operation not permitted", a blocked host) reaches the commander as `BLOCKED`. If the step
@@ -224,8 +245,8 @@ start.
   branch (commit, push, pull, fetch, merge, rebase, stash, reset, checkout, ...); pull or
   merge request and API writes with `gh`/`glab` (read-only `view`, `list`, `diff`,
   `status`, `checks` are allowed); package installs unless `--allow-install`; `rm` outside
-  the worktree; and edits outside the worker's scope. The investigator and the tester may
-  write only under `.ship/`.
+  the worktree; and edits outside the worker's scope. The investigator, tester, reviewer and
+  verifier may write only under `.ship/` or the run and task directories.
 - The **push guard** (in every session of your config, and in every worker) blocks
   `gh pr merge` and `glab mr merge`, any forced push, and a push to the default branch.
 
@@ -280,7 +301,8 @@ All of this is set by `/configure`, which writes `<config>/waw/config`. Run it a
 change one part (`/configure developer model`, `/configure review only`).
 
 - `AGENT_<ROLE>_MODEL`: the model of each worker role (`INVESTIGATOR`, `DEVELOPER`,
-  `REVIEWER`, `TESTER`).
+  `REVIEWER`, `TESTER`, `VERIFIER`). The verifier's settings are optional: without
+  `AGENT_VERIFIER_MODEL` or `AGENT_VERIFIER_ROUTE` it uses the investigator's model or route.
 - `AGENT_<ROLE>_ROUTE`: how that model is reached. A route is a directory
   `<config>/waw/workers/<route>/`: for a Claude Code worker its config dir (endpoint and
   `apiKeyHelper` in `settings.json`), for a Codex worker its `CODEX_HOME`.
@@ -332,7 +354,7 @@ and prints the fix for each item still to do.
   (`AGENT_SLOT_WAIT_SECONDS`, default 600) it ends with `slot-timeout` (exit 7) and no model
   has run. `attack.sh` takes no slot.
 - **Budgets.** Each run has a dollar budget in real US dollars at the model's price
-  (`--budget`; defaults: developer 5, reviewer 4, tester 6, investigator 10). For gateway
+  (`--budget`; defaults: developer 5, reviewer 4, tester 6, investigator 10, verifier 10). For gateway
   models the price comes from `prices.tsv`. Codex workers have no dollar budget.
 - **Timeouts.** A worker run ends after 60 minutes by default (`--timeout <minutes>`), with a
   `TIMEOUT` event. A worker's question or approval waits up to 8 minutes. A worker with no
@@ -352,7 +374,8 @@ and prints the fix for each item still to do.
   commander's stage marks with the session's cost so far.
 - **`agent.sh report .ship/<slug>/agents`** sums the runs of one task per role and model:
   runs, failures, fix runs (names ending in `-fix<n>`), steering messages, turns, minutes,
-  tokens, and the fix runs per developer slice.
+  tokens, and the fix runs per developer slice. A part of a run that a steer or stop ended is
+  priced from the tokens of its answers.
 - **`/task-cost`** shows the stages of the current task (`stage.sh report`: time, waits for
   you, cost and output tokens per stage) next to the worker report. Worker dollars are real:
   gateway prices from `prices.tsv`, not Claude Code's own estimate, which prices every
@@ -390,13 +413,16 @@ own code is described under
 - **Commander**: the main Claude Code session you talk to. It decides, briefs, checks,
   commits and delivers; it does not write code.
 - **Worker**: a separate, sandboxed Claude Code or Codex session started by `agent.sh` in one
-  role (investigator, developer, reviewer, tester) for one brief.
+  role (investigator, developer, reviewer, tester, verifier) for one brief.
 - **Slice**: one coherent part of a change, about 300 changed lines at most, that owns its
   files; one developer implements it.
 - **Brief**: the complete written instruction a worker starts from: goal, context, files it
   may change, interfaces, tests, steps, commands, what not to do, and when it is done.
 - **Run directory**: `.ship/<slug>/` in the task's worktree: briefs, worker sessions and
   reports, context, evidence, the review and the report. Never committed.
+- **Handoff file**: `.ship/<slug>/handoff.md`: the next step, worktree, branch, decisions,
+  slices and open items, for a verifier or a follow-up session that starts without the
+  conversation.
 - **Worktree**: a separate checkout of the repository on the task's branch, in
   `~/worktrees/<repo>/<slug>`, shared by all workers of that task.
 - **Route**: how a worker's model is reached: a config dir in `<config>/waw/workers/<route>/`

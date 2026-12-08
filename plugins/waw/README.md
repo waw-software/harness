@@ -2,8 +2,8 @@
 
 The main session is the **commander**: it talks to you, decides, briefs workers, checks what
 they deliver and opens the pull request. **Workers** are separate, sandboxed Claude Code or
-Codex sessions, each role on the model and route you pick. A model of another family reviews the
-code.
+Codex sessions, each role (investigator, developer, reviewer, tester, verifier) on the model and
+route you pick. A model of another family reviews the code.
 
 Documentation: [Skills](../../docs/en/SKILLS.md) (each command step by step) and the
 [Plugin overview](../../docs/en/PLUGIN_OVERVIEW.md) (how it works in detail). Українською:
@@ -20,8 +20,8 @@ Documentation: [Skills](../../docs/en/SKILLS.md) (each command step by step) and
 | `/task-cost` | The time and cost of each stage, and what the workers used. |
 | `/retro` | What past runs cost and where they went wrong, from the ledger in the waw home. |
 | Hooks | A push guard (no merges, no force pushes, no pushes to the default branch), worktrees in `~/worktrees/<repo>/<name>`, and a short note at session start (models, routes). |
-| `bin/` | `agent.sh`, `attack.sh`, `task.sh`, `deliver.sh`, `stage.sh`, `retro.sh`, `smoke.sh` and `configure.sh` on the PATH of the Bash tool. |
-| Rules | The commander rules, git delivery for GitHub and GitLab, and optionally the decisions wizard and Jira tickets. `/configure` copies them into `<config>/rules/waw/` (a plugin cannot ship a CLAUDE.md, and Claude Code skips rule files that are links); the session-start hook keeps the copies current, so do not edit them there. |
+| `bin/` | `agent.sh`, `attack.sh`, `task.sh`, `deliver.sh`, `stage.sh`, `retro.sh`, `smoke.sh` and `configure.sh` on the PATH of the Bash tool. `agent.sh check <run dir> <name>` sums up what a finished worker delivered. The events watch (`agent.sh events`) ends after 15 minutes without a worker (`AGENT_EVENTS_IDLE`, in seconds). |
+| Rules | The commander rules, git delivery for GitHub and GitLab, and optionally the decisions wizard and Jira tickets. `/configure` copies them into `<config>/rules/waw/` (a plugin cannot ship a CLAUDE.md, and Claude Code skips rule files that are links); the session-start hook keeps the copies current, so do not edit them there. Rarely needed commander rules are in `reference/commander.md`, which the commander reads on demand. |
 
 ## Install
 
