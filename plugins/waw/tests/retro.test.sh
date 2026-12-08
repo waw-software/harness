@@ -305,8 +305,91 @@ case_project_and_all_usage() {
   assert_exit 2 bash "$RETRO" --ledger "$LEDGER" --task --all
 }
 
+case_fix_distribution() {
+  has_line "$(march)" 'slices by fix runs: 0: 1, 1: 1, 2: 0, 3+: 0' "distribution"
+}
+
+case_question_causes() {
+  local out
+  out=$(march) || fail "retro failed"
+  has_line "$out" ' needs a file outside its slice: 0' "outside"
+  has_line "$out" ' brief or plan contradicts the code: 0' "contradicts"
+  has_line "$out" ' checks red before the slice: 0' "red before"
+  has_line "$out" ' other: 1' "other"
+  assert_eq "$(printf '%s\n' "$out" | grep -c 'Edit string not found')" "0" "no FAILING, no causes"
+}
+
+case_causes() {
+  local d=$FX/causes out last='3 failed tool calls in a row; last:'
+  mkdir -p "$d"
+  {
+    event_rec 2026-03-02T10:00:00+0000 QUESTION a 'S12 needs ui/Icon.tsx (not owned) for a 40px size'
+    event_rec 2026-03-02T10:01:00+0000 QUESTION a 'Brief contradiction: the interface says chapterId uses idSchema'
+    event_rec 2026-03-02T10:02:00+0000 QUESTION a 'pnpm typecheck fails in 2 committed tests, not in my code'
+    event_rec 2026-03-02T10:03:00+0000 QUESTION a 'which one?'
+    event_rec 2026-03-02T10:04:00+0000 FAILING a \
+      "$last Edit a.ts -> <tool_use_error>String to replace not found in file."
+    event_rec 2026-03-02T10:05:00+0000 FAILING a \
+      "$last Write b.ts -> File has not been read yet. Read it first before writing to it."
+    event_rec 2026-03-02T10:06:00+0000 FAILING a \
+      "$last Grep x -> <tool_use_error>Error: No such tool available: Grep."
+    event_rec 2026-03-02T10:07:00+0000 FAILING a \
+      "$last Bash pnpm view x -> Exit code 1 getaddrinfo ENOTFOUND registry.npmjs.org"
+    event_rec 2026-03-02T10:08:00+0000 FAILING a \
+      "$last Bash cat ~/.ssh/x -> Operation not permitted"
+    event_rec 2026-03-02T10:09:00+0000 FAILING a \
+      "$last Bash pnpm exec biome check -> Exit code 1 [WARN] Issue while reading \"/Users/u/.npmrc\". Operation not permitted (os error 1) a.ts format"
+  } >"$d/ledger.jsonl"
+  out=$(bash "$RETRO" --ledger "$d/ledger.jsonl" --all --since 2026-03-01 --until 2026-03-31 | tr -s ' ') ||
+    fail "retro failed"
+  has_line "$out" 'QUESTION 4' "question count"
+  has_line "$out" ' needs a file outside its slice: 1' "outside"
+  has_line "$out" ' brief or plan contradicts the code: 1' "contradicts"
+  has_line "$out" ' checks red before the slice: 1' "red before"
+  has_line "$out" 'FAILING 6' "failing count"
+  has_line "$out" ' Edit string not found: 1' "edit"
+  has_line "$out" ' file not read: 1' "not read"
+  has_line "$out" ' tool not available: 1' "tool"
+  has_line "$out" ' sandbox or permission denied: 1' "sandbox"
+  has_line "$out" ' network: 1' "network"
+  assert_eq "$(printf '%s\n' "$out" | grep -cx ' other: 1')" "2" "one other QUESTION, one other FAILING"
+}
+
+case_projects() {
+  local d=$FX/projects out
+  mkdir -p "$d"
+  {
+    run_rec run 2026-03-05T10:00:00+0000 j1 dev-x developer m1 a "$(done_rec ok 60 1 0 1.00 false)" |
+      jq -c '.project = "p2"'
+    run_rec run 2026-03-05T10:10:00+0000 j2 dev-x-fix1 developer m1 a "$(done_rec ok 60 1 0 1.00 false)" |
+      jq -c '.project = "p2"'
+    event_rec 2026-03-05T10:11:00+0000 BLOCKED a 'git commit blocked' | jq -c '.project = "p2"'
+    run_rec run 2026-03-05T10:20:00+0000 j3 smoke developer m1 smoke "$(done_rec ok 60 1 0 0.09 false)" |
+      jq -c '.project = "agentic-smoke.abc"'
+    run_rec run 2026-03-05T10:30:00+0000 j4 dev-a developer m1 a "$(done_rec ok 60 1 0 0.50 false)"
+  } >"$d/ledger.jsonl"
+  out=$(bash "$RETRO" --ledger "$d/ledger.jsonl" --all --since 2026-03-01 --until 2026-03-31 | tr -s ' ') ||
+    fail "retro failed"
+  has_line "$out" 'projects' "section"
+  has_line "$out" 'PROJECT RUNS SLICES FIX/SLICE QUESTION FAILING BLOCKED USD' "header"
+  has_line "$out" 'p2 2 1 1.0 0 0 1 $2.00' "p2 row"
+  no_row "$out" 'agentic-smoke[^ ]*' "smoke project"
+  out=$(bash "$RETRO" --ledger "$d/ledger.jsonl" --project p2 --since 2026-03-01 --until 2026-03-31) ||
+    fail "retro failed"
+  if printf '%s\n' "$out" | grep -qx 'projects'; then fail "a projects section with --project: $out"; fi
+}
+
+case_projects_march() {
+  has_line "$(march)" 'proj 5 2 0.5 1 0 2 $3.75' "project row"
+}
+
 case_period
 case_fix_per_slice
+case_fix_distribution
+case_question_causes
+case_causes
+case_projects
+case_projects_march
 case_events_top
 case_two_tasks_one_session
 case_spanning_stage
@@ -322,4 +405,4 @@ case_blocked_prefix_stripped
 case_project_from_dir
 case_project_from_repo_root
 case_project_and_all_usage
-printf 'retro.test.sh: all seventeen cases passed\n'
+printf 'retro.test.sh: all twenty-two cases passed\n'

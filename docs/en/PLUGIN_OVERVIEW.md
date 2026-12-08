@@ -361,7 +361,8 @@ and prints the fix for each item still to do.
 - **`/retro`** reads the ledger over a period (the last 7 days by default), a task or a
   project: runs per role and model, failures and interruptions, fix runs per slice, events
   and the most frequent `BLOCKED` texts, the commander's stages, the total cost. The runs of
-  `smoke.sh` are kept apart.
+  `smoke.sh` are kept apart. It also shows QUESTION and FAILING by cause, slices by their
+  number of fix runs, one row per project (when it covers every project).
 - **The status line** shows the session's cost, time and lines changed, plan limits when
   Claude Code reports them, and `⚙ N workers` while workers run.
 

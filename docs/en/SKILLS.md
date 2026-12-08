@@ -311,7 +311,9 @@ deleted worktrees.
 **What it asks you.** Nothing.
 
 **What you get at the end.** The table of runs per role and model, fix runs per slice,
-events and the most frequent blocks, the commander's stages and the total cost.
+events and the most frequent blocks, the commander's stages and the total cost. It also shows
+QUESTION and FAILING by cause, slices by their number of fix runs, one row per project (when
+it covers every project).
 
 **Limits and good to know.** It only reads; it changes nothing. Runs of `smoke.sh` are kept
 apart from the task numbers.
