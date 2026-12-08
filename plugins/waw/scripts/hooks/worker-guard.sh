@@ -12,8 +12,8 @@
 #   package installs and removals (pnpm/npm/yarn/npx install-like commands, brew, pip),
 #     unless AGENT_ALLOW_INSTALL=1
 #   rm on a path outside AGENT_SCOPE (an absolute path elsewhere, ~, ..)
-#   Edit/Write outside AGENT_SCOPE and AGENT_TASK_DIR; investigator and tester may write only
-#     under AGENT_SCOPE/.ship/, AGENT_RUN_DIR or AGENT_TASK_DIR (the run's `.ship/<slug>`)
+#   Edit/Write outside AGENT_SCOPE and AGENT_TASK_DIR; investigator, tester and verifier may
+#     write only under AGENT_SCOPE/.ship/, AGENT_RUN_DIR or AGENT_TASK_DIR (the run's `.ship/<slug>`)
 #
 # Input: the hook JSON on stdin. Exit 0 allows, exit 2 blocks with the reason on stderr.
 # A pattern match on the command text, not a shell parser: it stops accidents, not evasion.
@@ -154,7 +154,7 @@ case $tool in
     fi
     scratch_hint="Scratch files go to ${AGENT_TASK_DIR:-$scope/.ship}/scratch/${AGENT_NAME:-<your name>}/, not \$TMPDIR or /tmp."
     case $AGENT_ROLE in
-      investigator | tester | reviewer)
+      investigator | tester | reviewer | verifier)
         # .ship must stay inside the scope, the run dir must be its own physical path:
         # a link that redirects either one outside allows nothing.
         run_phys=

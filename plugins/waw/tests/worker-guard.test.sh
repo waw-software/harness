@@ -76,6 +76,11 @@ case_investigator_ship_only() {
   run_tool investigator Write "$SCOPE/src/a"; assert_eq "$hrc" 2 "outside .ship"
   run_tool investigator Write "$SCOPE/.ship/l/x"; assert_eq "$hrc" 2 ".ship symlink out"
 }
+case_verifier_ship_only() {
+  run_tool verifier Write "$SCOPE/.ship/n.md"; assert_eq "$hrc" 0 "ship file"
+  run_tool verifier Write "$SCOPE/src/a"; assert_eq "$hrc" 2 "outside .ship"
+  run_tool verifier Write "$RUN/n.md"; assert_eq "$hrc" 0 "run dir file"
+}
 case_run_dir_scope() {
   run_tool investigator Write "$RUN/n.md"; assert_eq "$hrc" 0 "run dir file"
   run_tool tester Write "$RUN/l/x"; assert_eq "$hrc" 2 "run dir symlink out"
@@ -208,6 +213,7 @@ case_tilde
 case_relative_path
 case_empty_path_refused
 case_investigator_ship_only
+case_verifier_ship_only
 case_run_dir_scope
 case_quoted_search_argument
 case_direct_and_chained_commands

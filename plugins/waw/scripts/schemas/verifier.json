@@ -1,0 +1,67 @@
+{
+  "type": "object",
+  "required": ["summary", "verdicts", "criteria", "fix_briefs", "files_written", "open_questions"],
+  "properties": {
+    "summary": { "type": "string", "description": "the result in three sentences at most: how many findings are real, whether the proof is complete" },
+    "verdicts": {
+      "type": "array",
+      "description": "one per reviewer finding, security finding and tester bug, in the order of the inputs",
+      "items": {
+        "type": "object",
+        "required": ["id", "source", "finding", "location", "verdict", "criterion", "evidence", "action"],
+        "properties": {
+          "id": { "type": "string", "description": "R1, R2 ... review; S1 ... security; T1 ... tester bug; C1 ... CI or PR review comment" },
+          "source": { "type": "string", "enum": ["review", "security", "tester", "pr-review"] },
+          "finding": { "type": "string", "description": "the finding in one line, in your words" },
+          "location": { "type": "string", "description": "file:line (or file:start-end) that decides the verdict" },
+          "verdict": { "type": "string", "enum": ["real", "not-real", "unsure"] },
+          "criterion": { "type": "string", "description": "the acceptance criterion of task.md it makes false, or none" },
+          "evidence": { "type": "string", "description": "what in the code at location proves the verdict, checked by reading it" },
+          "action": { "type": "string", "enum": ["fix-brief", "small-exact-fix", "decline", "ask-developer", "new-item"] },
+          "fix_brief": { "type": "string", "description": "path of the drafted fix brief, for action fix-brief" },
+          "exact_fix": { "type": "string", "description": "for small-exact-fix: the file, the lines and the exact new text (one file, at most ~20 lines)" },
+          "reason": { "type": "string", "description": "for decline, ask-developer and new-item: why, in one line" }
+        }
+      }
+    },
+    "criteria": {
+      "type": "array",
+      "description": "one per acceptance criterion of task.md",
+      "items": {
+        "type": "object",
+        "required": ["criterion", "proof", "evidence"],
+        "properties": {
+          "criterion": { "type": "string" },
+          "proof": { "type": "string", "enum": ["proven", "not-proven", "not-covered"] },
+          "evidence": { "type": "string", "description": "the evidence file, screenshot or e2e spec you opened, and what it shows" }
+        }
+      }
+    },
+    "fix_briefs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "slice", "findings"],
+        "properties": {
+          "path": { "type": "string" },
+          "slice": { "type": "string", "description": "the slice whose developer gets it (handoff Slices), or new" },
+          "resume_session": { "type": "string", "description": "that developer's session id from the handoff, empty for a new slice" },
+          "findings": { "type": "array", "items": { "type": "string" }, "description": "verdict ids it fixes" }
+        }
+      }
+    },
+    "files_written": { "type": "array", "items": { "type": "string" } },
+    "open_questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["question", "options", "recommendation"],
+        "properties": {
+          "question": { "type": "string" },
+          "options": { "type": "array", "items": { "type": "string" } },
+          "recommendation": { "type": "string" }
+        }
+      }
+    }
+  }
+}
