@@ -84,6 +84,18 @@ case_module_off_and_idempotent() {
   assert_eq "$(jq -r '.permissions.allow | map(select(. == "Bash(retro.sh:*)")) | length' "$CFG/settings.json")" "1" "retro.sh allowed once"
 }
 
+case_deliver_repos_kept() {
+  local line='DELIVER_PUSH_DEFAULT_REPOS="github.com/acme/app gitlab.example.com/group/app"'
+  printf '%s\n' "$line" >>"$H/config"
+  assert_exit 0 bash "$CONF" apply "$ROOT/c2.json"
+  assert_exit 0 bash "$CONF" apply "$ROOT/c2.json"
+  assert_eq "$(grep -c '^DELIVER_PUSH_DEFAULT_REPOS=' "$H/config")" "1" "deliver repos kept once"
+  assert_eq "$(grep '^DELIVER_PUSH_DEFAULT_REPOS=' "$H/config")" "$line" "deliver repos unchanged"
+  assert_eq "$(grep -B 1 '^DELIVER_PUSH_DEFAULT_REPOS=' "$H/config" | head -n 1)" \
+    "# deliver.sh: repositories whose default branch the commander may push (plain push, never forced)." \
+    "deliver repos comment"
+}
+
 case_bad_choices_write_nothing() {
   local before
   before=$(cat "$H/config")
@@ -222,6 +234,7 @@ case_uninstall() (
 
 case_apply
 case_module_off_and_idempotent
+case_deliver_repos_kept
 case_bad_choices_write_nothing
 case_verifier_optional
 case_verifier_written
