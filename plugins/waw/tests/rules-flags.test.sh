@@ -186,6 +186,41 @@ case_reference_split() {
   [ "$size" -le 21000 ] || fail "rules/commander.md is $size bytes, expected at most 21000"
 }
 
+case_commander_words() {
+  local words
+  words=$(wc -w <"$RULES/commander.md")
+  words=$((words))
+  [ "$words" -le 2000 ] || fail "rules/commander.md has $words words, expected at most 2000"
+}
+
+case_slice_experiment() {
+  local rules=$RULES/commander.md ref=$PLUGIN/reference/commander.md s
+  for s in '~600' 'experiment since 2026-12-09'; do
+    grep -qF -- "$s" "$rules" || fail "rules/commander.md lacks '$s'"
+  done
+  ! grep -qF -- '~300 changed' "$rules" || fail "rules/commander.md still says '~300 changed'"
+  grep -qxF -- '### Running experiment: slices of ~600 lines' "$ref" ||
+    fail "reference/commander.md lacks the heading '### Running experiment: slices of ~600 lines'"
+  for s in '2026-12-09' 'retro.sh --since 2026-12-09' 'experiment since 2026-12-09'; do
+    grep -qF -- "$s" "$ref" || fail "reference/commander.md lacks '$s'"
+  done
+}
+
+case_commander_reads_code() {
+  local rules=$RULES/commander.md s
+  for s in 'is research: brief the Investigator' 'How a codebase works: the Investigator'; do
+    ! grep -qF -- "$s" "$rules" || fail "rules/commander.md still has '$s'"
+  done
+  grep -qF -- 'cheaper than a brief' "$rules" || fail "rules/commander.md lacks 'cheaper than a brief'"
+}
+
+case_verifier_trusted() {
+  local rules=$RULES/commander.md
+  ! grep -qF -- 'open the `location` of every verdict' "$rules" ||
+    fail "rules/commander.md still opens the location of every verdict"
+  grep -qF -- 'declines a `blocker`' "$rules" || fail "rules/commander.md lacks 'declines a \`blocker\`'"
+}
+
 case_detects_unknown_flag
 case_rules_flags_exist
 case_lease_rule
@@ -193,4 +228,8 @@ case_cheat_sheet
 case_roles_edit_rule
 case_plan_rules
 case_reference_split
-printf 'rules-flags.test.sh: all seven cases passed\n'
+case_commander_words
+case_slice_experiment
+case_commander_reads_code
+case_verifier_trusted
+printf 'rules-flags.test.sh: all eleven cases passed\n'

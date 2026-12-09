@@ -97,3 +97,19 @@ shorter brief) for the next three tasks. Compare with the tasks before, from `/t
 fix runs per slice, steering messages, review findings, time. Better or equal: keep the
 change and edit `rules/commander.md`. Worse: restore the rule. A setup something is regularly removed
 from does not go stale.
+
+### Running experiment: slices of ~600 lines
+
+- What: the **(b)** rule "a slice larger than ~300 changed lines is split" is relaxed to
+  ~600, for the worker models Sonnet 5.5 and Opus 5.5.
+- Since: 2026-12-09; for the next three tasks run with this rule (the rules reach a
+  commander once the plugin is updated and a new session starts).
+- Where: every text that states the size carries `experiment since 2026-12-09`;
+  `rg -n 'experiment since 2026-12-09' plugins docs` lists them (rules/commander.md,
+  skills/ship/SKILL.md, scripts/roles/investigator.md, scripts/roles/verifier.md,
+  docs/en and docs/uk PLUGIN_OVERVIEW.md).
+- Judged by: `retro.sh --since 2026-12-09` against the same number of tasks before
+  (fix runs per developer slice), and per task `/task-cost` (steers, fix runs, time) and its
+  review findings (rows of `review.md`, the CI reviewer's findings).
+- Then: better or equal: keep ~600 and remove the markers. Worse: put ~300 back at every
+  marked place and remove this section.
