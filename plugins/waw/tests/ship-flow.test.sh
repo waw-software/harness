@@ -31,7 +31,9 @@ case_ship_uses_drafts() {
 case_ship_verifier() {
   grep -qE -- '--role verifier|verify-1' "$SKILL" ||
     fail "skills/ship/SKILL.md names neither '--role verifier' nor 'verify-1'"
-  has "$SKILL" 'Spot-check every verdict' 'handoff.md' 'one-to-one'
+  has "$SKILL" 'act on its verdicts' 'handoff.md' 'one-to-one'
+  ! grep -qF -- 'Spot-check every verdict' "$SKILL" ||
+    fail "skills/ship/SKILL.md still re-checks every verdict"
 }
 
 case_ship_check() {
@@ -51,9 +53,36 @@ case_ship_resume() {
     fail "skills/ship/SKILL.md §7: 'stage.sh done' comes before the update of handoff.md"
 }
 
+case_ship_words() {
+  local count
+  count=$(wc -w <"$SKILL" | tr -d ' ')
+  [ "$count" -le 2300 ] ||
+    fail "skills/ship/SKILL.md has $count words, at most 2300 allowed"
+}
+
+case_ship_slice_experiment() {
+  has "$SKILL" '~600' 'experiment since 2026-12-09'
+  ! grep -qF -- '~300' "$SKILL" || fail "skills/ship/SKILL.md still says ~300"
+}
+
+case_ship_investigator_when() {
+  has "$SKILL" 'unfamiliar'
+  ! grep -qF -- 'Triaging yourself:' "$SKILL" ||
+    fail "skills/ship/SKILL.md still has its own 'Triaging yourself:' text"
+}
+
+case_brainstorm_reads_code() {
+  ! grep -qF -- 'rather than reading around yourself' "$SETUP_UNDER_TEST/../skills/brainstorm/SKILL.md" ||
+    fail "skills/brainstorm/SKILL.md still forbids reading the code yourself"
+}
+
 case_investigator_drafts_briefs
 case_ship_uses_drafts
 case_ship_verifier
 case_ship_check
 case_ship_resume
-printf 'ship-flow.test.sh: all five cases passed\n'
+case_ship_words
+case_ship_slice_experiment
+case_ship_investigator_when
+case_brainstorm_reads_code
+printf 'ship-flow.test.sh: all nine cases passed\n'
