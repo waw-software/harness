@@ -218,7 +218,10 @@ case_staging_paths_only() {
       "$SETUP_UNDER_TEST/roles/common.md"; printf '\n'
     cat "$SETUP_UNDER_TEST/roles/developer.md"; } >"$c/expected-prompt"
   grep -qE '@[A-Z_]+@' "$prompt" && fail "a placeholder is left in the prompt"
-  cmp -s "$prompt" "$c/expected-prompt" || fail "role prompt not built from the copy's roles"
+  [ "$(head -c "$(wc -c <"$c/expected-prompt")" "$prompt" | cksum)" = "$(cksum <"$c/expected-prompt")" ] ||
+    fail "role prompt not built from the copy's roles"
+  assert_eq "$(tail -c +"$(( $(wc -c <"$c/expected-prompt") + 1 ))" "$prompt" | head -n 2)" "
+## Your limits" "the limits block follows the role prompt after a blank line"
   assert_eq "$(ls -A "$TEST_ROOT/audit" 2>/dev/null | wc -l | tr -d ' ')" "0" "no sentinel call"
   touch "$c/go"
   assert_exit 0 wait "$(pid_of c6-p)"

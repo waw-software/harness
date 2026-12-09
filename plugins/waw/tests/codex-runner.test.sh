@@ -47,6 +47,8 @@ assert_contains "$args" "\"$WT/.ship/t\" = \"write\"" "the task dir is writable"
 assert_contains "$args" "\"NPM_CONFIG_USERCONFIG\" = \"$HOME/.local/state/waw/s." "npm and pnpm read an empty user config"
 assert_contains "$args" "\"AGENT_NAME\" = \"dev-a\"" "the shell gets AGENT_NAME for ask.sh"
 assert_contains "$args" "You run as a Codex session" "the Codex note is in the role prompt"
+assert_contains "$args" "ends after 60 minutes" "the time limit is in the role prompt"
+case $args in *"US dollars"* | *"Elapsed:"*) fail "no budget line for a Codex worker" ;; esac
 assert_contains "$args" "\"GIT_CONFIG_GLOBAL\" = \"$SETUP_UNDER_TEST/lib/worker.gitconfig\"" "the shell gets the worker's git config"
 assert_contains "$args" "\"XDG_STATE_HOME\" = \"$HOME/.local/state/waw/s." "the shell gets the run's own short state dir"
 case $args in *"\"$HOME/.local/state/waw/s."??????'/watchman" = "write"'*) ;; *) fail "the run's watchman dir is not writable" ;; esac

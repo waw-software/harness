@@ -451,7 +451,33 @@ case_brief_link_refused() {
   cmp -s "$d/real/plain.md" "$d/out/sb-brief-ok.brief.md" || fail "the brief was not copied as it is"
 }
 
+case_prompt_limits() {
+  local cwd prompt p env_log=$TEST_ROOT/claude-env-sb-lim.log budget
+  assert_exit 0 run_worker sb-lim developer "$ROOT/lim" --timeout 45 --budget 3
+  cwd=$(cd "$ROOT/lim" && pwd -P)
+  p=$cwd/.ship/t/agents/sb-lim.system.md
+  prompt=$(cat "$p")
+  budget=$(awk '/^=== sb-lim$/{f=1; next} /^=== /{f=0} f && $1 == "--max-budget-usd" {getline; print; exit}' "$ARGS")
+  assert_contains "$prompt" "## Your limits" "the block"
+  assert_contains "$prompt" "ends after 45 minutes" "the time limit"
+  assert_contains "$prompt" "Budget: $budget US dollars" "the budget"
+  assert_contains "$prompt" "hand-off notes" "the advice"
+  assert_contains "$prompt" "Elapsed:" "the elapsed line"
+  [ -n "$(tail -n 1 "$p")" ] || fail "the prompt ends with an empty line"
+  [ "$(grep -n '## Your limits' "$p" | head -n 1 | cut -d: -f1)" -gt "$(grep -n '# Role: developer' "$p" | head -n 1 | cut -d: -f1)" ] ||
+    fail "the limits block is not after the role text"
+  assert_eq "$(jqs "$(settings_of sb-lim)" '.hooks.PostToolUse[0].hooks[0].command' | sed 's#.*/hooks/#/hooks/#')" "/hooks/elapsed.sh" "the elapsed hook"
+  grep -qxF 'AGENT_TIMEOUT_MIN=45' "$env_log" || fail "AGENT_TIMEOUT_MIN is not 45"
+  grep -qE '^AGENT_STARTED=[0-9]+$' "$env_log" || fail "AGENT_STARTED is not in the worker env"
+  ! grep -q '^AGENT_ELAPSED_EVERY=' "$env_log" || fail "AGENT_ELAPSED_EVERY set without the commander's"
+  AGENT_ELAPSED_EVERY=0 assert_exit 0 run_worker sb-lim0 developer "$ROOT/lim0"
+  grep -qxF 'AGENT_ELAPSED_EVERY=0' "$TEST_ROOT/claude-env-sb-lim0.log" || fail "AGENT_ELAPSED_EVERY=0 not forwarded"
+  AGENT_ELAPSED_EVERY=abc assert_exit 0 run_worker sb-limx developer "$ROOT/limx"
+  ! grep -q '^AGENT_ELAPSED_EVERY=' "$TEST_ROOT/claude-env-sb-limx.log" || fail "a non-numeric AGENT_ELAPSED_EVERY was forwarded"
+}
+
 case_developer_sandbox
+case_prompt_limits
 case_verifier_sandbox
 case_brief_link_refused
 case_worker_git_and_state_env
@@ -473,4 +499,4 @@ case_new_default_denies
 case_read_deny_file
 case_parent_env_allowlist
 case_proxy_credentials
-printf 'sandbox.test.sh: all twenty-two cases passed\n'
+printf 'sandbox.test.sh: all twenty-three cases passed\n'
