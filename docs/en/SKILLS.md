@@ -174,10 +174,11 @@ its time and cost.
    the same time a model of another family reviews the code (`attack.sh --role review`,
    output in `.ship/<slug>/review.md`; in a risky zone also a security review). Above size S,
    when there are findings or bugs, a `verifier` worker judges each one against the code,
-   checks the proof of each criterion and drafts the fix briefs, and the commander
-   acts on the verdicts, re-checking only those in a risky zone, a declined blocker or an unsure one; otherwise the commander checks them itself. Real ones are
-   fixed, the rest are declined with a reason. A finding that breaks a criterion of this task is fixed here,
-   even in code of an earlier pull request; you are asked first when that fix changes more
+   checks the proof of each criterion and drafts the fix briefs, and the commander acts on
+   the verdicts, re-checking a verdict only in a risky zone, when it declines a blocker, is
+   unsure or missing, contradicts the tester's evidence, or asks the developer; otherwise
+   (size S) the commander checks them itself. Real ones are fixed, the rest are declined
+   with a reason. A finding that breaks a criterion of this task is fixed here, even in code of an earlier pull request; you are asked first when that fix changes more
    than the criterion, is larger than a slice, or lies in a pull request not merged yet.
    Only findings outside the task's criteria become new items. Documents the change made
    false are corrected.

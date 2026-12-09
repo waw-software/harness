@@ -97,7 +97,7 @@ stages; [SKILLS.md](SKILLS.md) describes each step.
 | ask | One round of questions, only those that are yours to decide (`decisions.md`). |
 | plan | The plan, from the investigator or, for a small or familiar area, from the commander, has slices and drafts of their briefs; for size L a plan reviewer checks it; you see a short plan and answer "ok" or correct it. This is the one planned stop. |
 | build | Developers implement the slices from the briefs the commander has read and corrected, in parallel where they own disjoint files; the commander checks and commits each slice. |
-| verify | A tester proves the criteria while a model of another family reviews the diff. Above size S, when there are findings or bugs, a verifier judges them in a fresh context and the commander acts on its verdicts, re-checking only a risky zone, a declined blocker or an unsure verdict; real findings go back to developers. |
+| verify | A tester proves the criteria while a model of another family reviews the diff. Above size S, when there are findings or bugs, a verifier judges them in a fresh context and the commander acts on its verdicts, re-checking a verdict only in a risky zone, when it declines a blocker, is unsure or missing, contradicts the tester's evidence, or asks the developer; real findings go back to developers. |
 | deliver | The report becomes the pull request description; the commander pushes, opens the pull request, watches CI, reads the CI reviewer's comments and updates the handoff file for a follow-up. |
 
 **Follow-up in a new session.** `.ship/<slug>/handoff.md` records the next step, the
@@ -138,9 +138,9 @@ instead). Commit messages and pull request texts carry no Claude attribution.
 
 **One review round.** `attack.sh --role review` sends the diff and the task to the first
 review provider that answers; in a risky area (authentication, secrets, money, outside
-input, deleting or migrating data) also `--role security`. The commander checks every
-finding against the code, sends the real ones to a developer and declines the rest in one
-line. A second round happens only when the first found a blocker.
+input, deleting or migrating data) also `--role security`. At size S the commander checks
+every finding against the code itself; above it a verifier judges them first (see verify
+above). Real ones go to a developer, the rest are declined in one line. A second round happens only when the first found a blocker.
 
 **The pull request.** `deliver.sh mr` pushes the branch and opens a pull request (GitHub)
 or merge request (GitLab) with the report as its body. The commander then watches CI to the
