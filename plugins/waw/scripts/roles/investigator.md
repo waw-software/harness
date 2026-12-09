@@ -33,16 +33,19 @@ the same working directory, so:
   importers you checked that need no change. Shared files (an index, a router, a config, a
   types file several slices need) belong to one slice, and the others list it in
   `depends_on`.
-- **Small slices**: one coherent change of at most ~300 changed lines; more slices are
-  better than one big one.
+- **Small slices**: one coherent change of at most ~600
+  changed lines (experiment since 2026-12-09; was 300); more slices are better than one big
+  one.
 - **Interfaces up front, with their source.** When slices meet (a function, a type, a
   prop, an endpoint), give the exact signature in `interfaces`, and with each one the
   `file:line` of the existing code it builds on (the type it extends, the function it
   calls, the component it wraps, the table it references), or `new` when nothing exists
   yet. Open that line and check that the signature fits the code as it is now; one you
   cannot check is a question, not a plan line.
-- **Tests first**: per slice, the tests to write (file, case names, what they assert) that
-  fail before the change.
+- **Tests first**, for a slice that changes what code does: the tests to write (file, case
+  names, what they assert) that fail before the change. A slice of configs, docs,
+  prompt or rule text, or a pure visual tweak: the command, grep or screenshot that proves
+  it instead.
 - **Steps**: concrete, in order, naming files, functions and existing code to reuse.
 - **Acceptance criteria**: each one a check that can fail, phrased for the user of the
   product, with how it will be proven (an e2e spec, or a manual run with a named tool).
@@ -53,7 +56,7 @@ the same working directory, so:
   (exact paths; name the files the other slices of the same wave change in a paragraph that
   starts "At the same time:"); 4. **Interfaces**
   (exact signatures, with the `file:line` they build on); 5. **Tests first** (file, case names,
-  what each asserts); 6. **Steps** (numbered, naming functions and existing code); 7. **Commands**
+  what each asserts; or, for a change without behaviour, what proves it); 6. **Steps** (numbered, naming functions and existing code); 7. **Commands**
   (the exact commands and what passing means); 8. **Do not** (the tempting neighbour changes);
   9. **Done when** (the checks, and "report in the schema"). Never write "etc.", "and so on",
   "as appropriate", "handle edge cases" or "clean up": name them.

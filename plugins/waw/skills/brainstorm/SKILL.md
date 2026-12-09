@@ -21,13 +21,13 @@ written, no branch created, nothing pushed.
    (authentication, secrets, money, input from outside, deleting or migrating data), and
    its recommendation. No plan or slices yet. A broad idea: up to three investigators on
    separate questions, in parallel.
-4. Check the findings you will rely on (open their `file:line`), then tell the developer
-   what you found, in under a page: how the idea fits, what it conflicts with, the options
+4. Open a finding's code only when you will rely on it and its evidence quotes none; then
+   tell the developer what you found, in under a page: how the idea fits, what it conflicts with, the options
    with their cost, and what you recommend.
 5. Talk as long as the developer wants. Ask what is theirs to decide
    (the decisions rule, `rules/waw/decisions.md`) with `AskUserQuestion`; decide technical details
-   yourself and say so. A new question about the code: resume the investigator
-   (`--resume`, `inv-1-q2`) rather than reading around yourself.
+   yourself and say so. A new question about the code: read it yourself when
+   a few files answer it; otherwise resume the investigator (`--resume`, `inv-1-q2`).
 6. When the developer has what they need, write `<dir>/notes.md`: one page at most: the idea
    in the developer's words, every decision they took (with the date), what was decided
    against and why, what is still open, and the paths of the investigator's reports. Tell

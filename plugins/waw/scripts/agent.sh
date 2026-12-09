@@ -122,7 +122,10 @@
 # AGENT_<ROLE>_FALLBACK_MODEL (default: sonnet). AGENT_<ROLE>_EFFORT sets a Codex worker's
 # reasoning effort (default high).
 # Each role gets roles/common.md and roles/<role>.md appended to its system prompt (saved as
-# <name>.system.md) and its own tools; every worker runs with bypassPermissions (or, where
+# <name>.system.md), which ends with the run's limits (limits_prompt: time, and for Claude the
+# budget), and its own tools. A Claude worker gets hooks/elapsed.sh as a PostToolUse hook: an
+# "Elapsed: <m> of <N> min." line every AGENT_ELAPSED_EVERY seconds (default 600; the commander's
+# value is forwarded when it is digits). Every worker runs with bypassPermissions (or, where
 # the project's settings disable that mode, acceptEdits with the role's pre-approved
 # commands, allowed_of), no MCP servers, no sub-agents, no web tools, CLAUDE_CHECKS=off for
 # all roles but developer, a 10-minute default Bash timeout (ask.sh waits that long), and two
@@ -341,7 +344,28 @@ cc_factor() {
     if (real > 0) printf "%.4f\n", (0.04 * 5 + 0.92 * 0.5 + 0.04 * 25) / real }'
 }
 
+# limits_prompt <runner> <timeout_min> <cc_budget>: the "Your limits" block that ends a worker's
+# system prompt. A Codex run has no dollar budget and no elapsed hook, so its block is shorter.
+limits_prompt() {
+  local runner=$1 n=$2 b=$3
+  printf '## Your limits\n\n- Time: this run ends after %s minutes, counted from when it starts.\n' "$n"
+  if [ "$runner" = codex ]; then
+    printf '\nThe time limit is a hard stop: when it is reached the run is ended, and what is not in your\n'
+    printf 'report by then is lost. It is sized for the whole brief: use it to finish it.'
+  else
+    printf -- '- Budget: %s US dollars, as the "USD budget" lines you see count them.\n' "$b"
+    printf -- '- Every 10 minutes or so a line "Elapsed: <m> of %s min." tells you how long this run has worked.\n' "$n"
+    printf '\nBoth limits are hard stops: when one is reached the run is ended, and what is not in your\n'
+    printf 'report by then is lost. They are sized for the whole brief: use them to finish it.'
+  fi
+  printf ' Do not\nstop early to write hand-off notes or a plan for someone else to continue; nobody picks\n'
+  printf 'those up. Only when the brief clearly cannot be finished within %s, report `partial`\n' \
+    "$([ "$runner" = codex ] && echo it || echo them)"
+  printf 'before the limit, with what is done and what is left.\n'
+}
+
 guard=$HERE/hooks/worker-guard.sh
+elapsed=$HERE/hooks/elapsed.sh
 push_guard=${AGENT_PUSH_GUARD:-$HERE/hooks/guard-push.sh}
 
 # tilde <path>: the path with $HOME written as ~ (the form sandbox and permission rules take).
@@ -471,13 +495,14 @@ worker_settings() {
       die 3 "could not read the project's permission rules"
     while IFS= read -r p; do [ -z "$p" ] || secrets+=("$p"); done <<<"$project"
   fi
-  jq -nc --arg g "$guard" --arg pg "$push_guard" --arg d "$wdir" --arg o "$wout" \
+  jq -nc --arg g "$guard" --arg pg "$push_guard" --arg el "$elapsed" --arg d "$wdir" --arg o "$wout" \
     --arg role "$role" --arg install "$install" --arg sb "${AGENT_SANDBOX:-on}" \
     --arg hosts "${hosts[*]:-}" --arg uid "$(id -u)" --arg state "$state" --arg t "$t" '
     ($ARGS.positional) as $sec
     | {hooks: {PreToolUse: [
         {matcher: "Bash", hooks: [{type: "command", command: $g}, {type: "command", command: $pg}]},
-        {matcher: "Edit|Write|NotebookEdit|MultiEdit", hooks: [{type: "command", command: $g}]}]},
+        {matcher: "Edit|Write|NotebookEdit|MultiEdit", hooks: [{type: "command", command: $g}]}],
+       PostToolUse: [{matcher: "*", hooks: [{type: "command", command: $el}]}]},
        permissions: {deny: [$sec[] | (if startswith("/") then "/" + . else . end)
          | ("Read(\(.))", "Read(\(.)/**)")]}}
     | if $sb == "off" then . else .sandbox = ({
@@ -1283,7 +1308,7 @@ cp "$staged" "$out/$name.brief.md"
 : >"$log"
 : >"$err"
 touch "$events"
-rm -f "$out/$name.steer.msg" "$out/$name.stop" "$out/$name.timed-out"
+rm -f "$out/$name.steer.msg" "$out/$name.stop" "$out/$name.timed-out" "$out/$name.elapsed"
 # The worker's standing instructions: the rules every worker follows, then its role's.
 prompt=$out/$name.system.md
 common=$(cat "$HERE/roles/common.md")
@@ -1293,9 +1318,10 @@ common=${common//@RUN_DIR@/$out}
 common=${common//@TASK_DIR@/$task_dir}
 common=${common//@NAME@/$name}
 { printf '%s\n\n' "$common"; cat "$HERE/roles/$role.md"
-  [ "$runner" != codex ] || cat "$HERE/roles/codex.md"; } >"$prompt"
+  [ "$runner" != codex ] || cat "$HERE/roles/codex.md"
+  printf '\n'; limits_prompt "$runner" "$timeout_min" "$cc_budget"; } >"$prompt"
 
-[ -x "$guard" ] && [ -x "$push_guard" ] || die 3 "missing $guard or $push_guard"
+[ -x "$guard" ] && [ -x "$push_guard" ] && [ -x "$elapsed" ] || die 3 "missing $guard, $push_guard or $elapsed"
 hooks=$(worker_settings "$role" "$dir" "$out" "$allow_install" "$WORKER_STATE_HOME") || die 3 "could not build the worker settings"
 
 # The OS sandbox confines Bash and its children; the file tools are held by worker-guard.sh
@@ -1545,7 +1571,9 @@ while :; do
       AGENT_GRANTS="$grants" BASH_DEFAULT_TIMEOUT_MS=600000 BASH_MAX_TIMEOUT_MS=1800000
       MCP_TOOL_TIMEOUT=600000
       GIT_CONFIG_GLOBAL="$WORKER_GITCONFIG" XDG_STATE_HOME="$WORKER_STATE_HOME" WATCHMAN_NO_SPAWN=1
-      AGENT_TASK_DIR="$task_dir")
+      AGENT_TASK_DIR="$task_dir" AGENT_STARTED="$started" AGENT_TIMEOUT_MIN="$timeout_min")
+    # hooks/elapsed.sh reads this one; the worker starts from an empty environment
+    if [[ ${AGENT_ELAPSED_EVERY:-} =~ ^[0-9]+$ ]]; then worker_env+=(AGENT_ELAPSED_EVERY="$AGENT_ELAPSED_EVERY"); fi
     # npm and pnpm would try to read the denied ~/.npmrc; an installer reads it
     [ "$allow_install" = 1 ] || worker_env+=(NPM_CONFIG_USERCONFIG="$WORKER_STATE_HOME/npmrc")
     # A project's stop-time checks (CLAUDE_CHECKS, a project's stop-check hook) keep
