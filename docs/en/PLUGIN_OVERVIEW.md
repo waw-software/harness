@@ -57,7 +57,7 @@ What changes on install and after `/configure` is listed in
 |------|---------------|------|-------|
 | Commander | this session | talks to you, decides, uses connectors (Jira, Slack, Google, Figma, ...), writes briefs, checks reports and diffs, commits, pushes, opens pull requests, publishes documents, makes a small exact fix | writes features, tests or configs |
 | Investigator / planner | `AGENT_INVESTIGATOR_MODEL` | researches the code and the problem, finds how the project is checked, proposes the plan, its slices and their briefs, drafts documents | changes code |
-| Developer | `AGENT_DEVELOPER_MODEL` | implements one slice, tests first | commits, touches files outside its slice |
+| Developer | `AGENT_DEVELOPER_MODEL` | implements one slice, tests first when it changes behaviour | commits, touches files outside its slice |
 | Reviewer | `AGENT_REVIEWER_MODEL` for plans; the providers of `attack.sh` for code | reviews the plan (as a worker) and the code (one call through `attack.sh`) | changes anything |
 | Tester | `AGENT_TESTER_MODEL` | runs the checks and the e2e tests, proves each acceptance criterion on the running product (device, browser, CLI), keeps evidence | changes product code |
 | Verifier | `AGENT_VERIFIER_MODEL` (default: the investigator's) | judges each review finding and tester bug against the code, checks the proof of each criterion, drafts fix briefs | changes code, decides |
@@ -93,11 +93,11 @@ stages; [SKILLS.md](SKILLS.md) describes each step.
 | Stage | What happens |
 |-------|--------------|
 | workspace | A slug for the task, a branch named the way the project names branches, a new worktree, the run directory, dependencies installed from the lockfile in the background. |
-| understand | The commander gathers context (connectors, the issue) and briefs the investigator, which reads the code and reports how things are now and how the project is checked. |
+| understand | The commander gathers context (connectors, the issue). For a large or unfamiliar area, or a plan that needs research it has not done, it briefs the investigator, which reads the code and reports how things are now and how the project is checked; otherwise it reads the code itself. |
 | ask | One round of questions, only those that are yours to decide (`decisions.md`). |
-| plan | The investigator proposes slices and drafts their briefs; a plan reviewer checks the plan; you see a short plan and answer "ok" or correct it. This is the one planned stop. |
+| plan | The plan, from the investigator or, for a small or familiar area, from the commander, has slices and drafts of their briefs; for size L a plan reviewer checks it; you see a short plan and answer "ok" or correct it. This is the one planned stop. |
 | build | Developers implement the slices from the briefs the commander has read and corrected, in parallel where they own disjoint files; the commander checks and commits each slice. |
-| verify | A tester proves the criteria while a model of another family reviews the diff. Above size S, when there are findings or bugs, a verifier judges them in a fresh context and the commander spot-checks every verdict; real findings go back to developers. |
+| verify | A tester proves the criteria while a model of another family reviews the diff. Above size S, when there are findings or bugs, a verifier judges them in a fresh context and the commander acts on its verdicts, re-checking only a risky zone, a declined blocker or an unsure verdict; real findings go back to developers. |
 | deliver | The report becomes the pull request description; the commander pushes, opens the pull request, watches CI, reads the CI reviewer's comments and updates the handoff file for a follow-up. |
 
 **Follow-up in a new session.** `.ship/<slug>/handoff.md` records the next step, the
@@ -125,8 +125,8 @@ never committed:
 | `handoff.md` | what a fresh context (the verifier, a follow-up session) starts from |
 | `scratch/<name>/` | a worker's scratch files |
 
-**Slices with disjoint files.** The plan splits the work into slices of about 300 changed
-lines at most. Each slice lists the files it owns, and no file belongs to two slices; a
+**Slices with disjoint files.** The plan splits the work into slices of about 600 changed
+lines at most (experiment since 2026-12-09; was 300). Each slice lists the files it owns, and no file belongs to two slices; a
 shared file (an index, a router, a types file) belongs to one slice, and the others wait for
 it or get its interface in their brief. That is what lets several developers work in the
 same worktree at once.
@@ -355,7 +355,9 @@ and prints the fix for each item still to do.
   has run. `attack.sh` takes no slot.
 - **Budgets.** Each run has a dollar budget in real US dollars at the model's price
   (`--budget`; defaults: developer 5, reviewer 4, tester 6, investigator 10, verifier 10). For gateway
-  models the price comes from `prices.tsv`. Codex workers have no dollar budget.
+  models the price comes from `prices.tsv`. Codex workers have no dollar budget. The worker's
+  prompt states its time limit and, except for Codex, its budget as hard stops, so it can plan
+  to finish the brief; a Claude worker also sees the elapsed time about every 10 minutes.
 - **Timeouts.** A worker run ends after 60 minutes by default (`--timeout <minutes>`), with a
   `TIMEOUT` event. A worker's question or approval waits up to 8 minutes. A worker with no
   step for 10 minutes raises `STALLED`. A review call has its own deadline (by default 600
@@ -414,7 +416,7 @@ own code is described under
   commits and delivers; it does not write code.
 - **Worker**: a separate, sandboxed Claude Code or Codex session started by `agent.sh` in one
   role (investigator, developer, reviewer, tester, verifier) for one brief.
-- **Slice**: one coherent part of a change, about 300 changed lines at most, that owns its
+- **Slice**: one coherent part of a change, about 600 changed lines at most (experiment since 2026-12-09; was 300), that owns its
   files; one developer implements it.
 - **Brief**: the complete written instruction a worker starts from: goal, context, files it
   may change, interfaces, tests, steps, commands, what not to do, and when it is done.

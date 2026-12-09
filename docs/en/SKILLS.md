@@ -113,7 +113,8 @@ branch is created, nothing is pushed.
    data), and a recommendation. For a broad idea, up to three investigators run in parallel.
 4. The commander checks the findings it relies on and tells you, in under a page, what it
    found and what it recommends.
-5. You talk as long as you want. New questions about the code go back to the investigator.
+5. You talk as long as you want. For a new question about the code, the commander reads the
+   code itself when a few files answer it, and otherwise asks the investigator again.
 6. At the end it writes `.ship/<slug>/notes.md`.
 
 **What it asks you.** Only what is yours to decide (see "Decisions" below); technical details
@@ -148,11 +149,13 @@ its time and cost.
    installed from the lockfile in the background (`task.sh deps`).
 2. **Understand.** It sizes the task: **S** (at most 2 files and ~50 lines, no risky zone),
    **M**, or **L** (more than two slices, or a risky zone). It gathers the context (issue,
-   Jira, connectors) into `.ship/<slug>/context/`. For M and L an `investigator` reports how
+   Jira, connectors) into `.ship/<slug>/context/`. For L, and for M
+   when the area is unfamiliar or spans many files, an `investigator` reports how
    the code works today, the risks, what in the code underneath can break the criteria (in
    a risky zone also the threats), how the project is checked, open questions and a draft
    plan; the commander checks the findings the plan rests on. With a plan, the investigator
-   also drafts a brief per slice.
+   also drafts a brief per slice. Otherwise the commander reads the code and writes the plan
+   itself.
 3. **Ask, once.** One round of questions, only those that are yours. Nothing open: no
    questions.
 4. **Plan.** For L, a `reviewer` worker reviews the plan first (in a risky zone also for
@@ -163,7 +166,7 @@ its time and cost.
    big for one readable pull request is split into parts written as a checklist in one
    issue; `/ship #N` takes the next unchecked part.
 5. **Build.** It writes `.ship/<slug>/task.md`. `developer` workers build the slices, up to
-   five in parallel when they share no file, tests first, from the drafted briefs, which the
+   five in parallel when they share no file, tests first where behaviour changes, from the drafted briefs, which the
    commander reads and corrects. It checks each result (`agent.sh check`, then the diff),
    sends wrong work back to the same worker, and commits each slice.
 6. **Verify.** A `tester` runs the project's full check and the end-to-end specs and proves
@@ -172,7 +175,7 @@ its time and cost.
    output in `.ship/<slug>/review.md`; in a risky zone also a security review). Above size S,
    when there are findings or bugs, a `verifier` worker judges each one against the code,
    checks the proof of each criterion and drafts the fix briefs, and the commander
-   spot-checks every verdict; otherwise the commander checks them itself. Real ones are
+   acts on the verdicts, re-checking only those in a risky zone, a declined blocker or an unsure one; otherwise the commander checks them itself. Real ones are
    fixed, the rest are declined with a reason. A finding that breaks a criterion of this task is fixed here,
    even in code of an earlier pull request; you are asked first when that fix changes more
    than the criterion, is larger than a slice, or lies in a pull request not merged yet.
