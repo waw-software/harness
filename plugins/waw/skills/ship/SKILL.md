@@ -10,9 +10,8 @@ Argument: `$ARGUMENTS`: a task in the developer's words, an issue (`#N`, a Jira 
 URL), nothing right after `/brainstorm` (its notes are the task), or
 `resume <path of a handoff.md>` (step 0).
 
-The developer gives the input and takes the decisions that matter; you command as the
-commander rules say (`rules/waw/commander.md`); the developer reads the plan and the report,
-and merges.
+The developer gives the input, takes the decisions that matter, reads the plan and the
+report, and merges; you command as the commander rules say (`rules/waw/commander.md`).
 
 Run `stage.sh <step> --task <slug>` as the first thing of each step (`workspace`,
 `understand`, `ask`, `plan`, `build`, `verify`, `deliver`; in step 1 right after the slug),
@@ -35,7 +34,7 @@ change.
 
 ## 1. Workspace
 
-One task is one branch in one worktree, shared by all its workers.
+One task, one branch, one worktree shared by its workers.
 
 1. Pick `<slug>`: kebab-case, at most 40 characters; after `/brainstorm`, or with a prompt
    naming `.ship/<slug>/`, that one. Pick `<branch>`: a project rule wins, else its recent
