@@ -3,7 +3,7 @@
 #
 #   Fable 5.2 high │ ▰▰▰▱▱▱▱▱▱▱ 32% 64k/200k │ 5h 41% ↻2h13m · 7d 12% │ $1.23 · 14m · +120 −30 │ feat/login* my-app │ ⬡ sandbox
 #
-#   model and effort │ context window │ plan limits (when Claude Code reports them) │
+#   model and effort │ context (of the auto-compact limit) │ plan limits (when Claude Code reports them) │
 #   cost, session time, lines changed │ git branch (* = uncommitted changes), directory │ sandbox
 #
 # A part with no data is left out. Colours: context and limits turn yellow from 60 % and red
@@ -29,17 +29,26 @@ if [ -n "$sid" ] && mkdir -p "$state" 2>/dev/null; then
 fi
 
 sep=$'\037'
-IFS=$sep read -r model effort ctx_pct ctx_size cost dur_ms added removed dir h5 h5_reset d7 d7_reset <<EOF
+IFS=$sep read -r model effort ctx_pct ctx_tok ctx_lim cost dur_ms added removed dir h5 h5_reset d7 d7_reset <<EOF
 $(printf '%s' "$input" | jq -r --arg s "$sep" '
   # A field of an unexpected shape counts as missing: it must not cost the whole line.
   def get(f): try f catch null;
   def num(f): (get(f) | if type == "number" then . else empty end) // "";
   def pct(f): (get(f) | if type == "number" then floor else empty end) // "";
   def str(f): (get(f) | if type == "string" or type == "number" then . else empty end) // "";
+  # Tokens in context: input + cache creation + cache read of the last call; 0 when unknown.
+  def ctx_tokens: get(.context_window.current_usage)
+    | if type == "object" then [.input_tokens, .cache_creation_input_tokens, .cache_read_input_tokens]
+        | map(if type == "number" then . else 0 end) | add else 0 end;
+  # used_percentage is of the auto-compact limit, not of context_window_size (Claude Code
+  # 2.1.336+), so the limit is derived from it; from 10 % on, where the rounding stays small.
+  def ctx_limit: ctx_tokens as $t | get(.context_window.used_percentage) as $p
+    | if $t > 0 and ($p | type) == "number" and $p >= 10 then $t * 100 / $p | floor else "" end;
   [ str(.model.display_name // .model.id),
     str(.effort | if type == "object" then .level else . end),
     pct(.context_window.used_percentage),
-    num(.context_window.context_window_size),
+    (ctx_tokens | if . > 0 then floor else "" end),
+    ctx_limit,
     num(.cost.total_cost_usd),
     pct(.cost.total_duration_ms),
     num(.cost.total_lines_added),
@@ -96,19 +105,20 @@ if [ -n "$model" ]; then
   parts+=("${bold}${cyan}${model}${reset}${effort:+ ${dim}${effort}${reset}}")
 fi
 
-# context window: a ten-cell bar, the percentage, tokens used of the window
+# context: a ten-cell bar and the percentage of the auto-compact limit, then the tokens in
+# context of that limit (only the tokens below 10 %; neither when Claude Code gives no usage)
 if [ -n "$ctx_pct" ]; then
   filled=$(((ctx_pct + 5) / 10))
   [ "$filled" -le 10 ] || filled=10
   bar=""
   i=0
   while [ "$i" -lt 10 ]; do
-    if [ "$i" -lt "$filled" ]; then bar="$bar▰"; else bar="$bar▱"; fi
+    if [ "$i" -lt "$filled" ]; then bar="${bar}▰"; else bar="${bar}▱"; fi
     i=$((i + 1))
   done
   ctx="$(level "$ctx_pct")${bar} ${ctx_pct}%${reset}"
-  if [ -n "$ctx_size" ]; then
-    ctx="$ctx ${dim}$(short $((ctx_size * ctx_pct / 100)))/$(short "$ctx_size")${reset}"
+  if [ -n "$ctx_tok" ]; then
+    ctx="$ctx ${dim}$(short "$ctx_tok")${ctx_lim:+/$(short "$ctx_lim")}${reset}"
   fi
   parts+=("$ctx")
 fi
