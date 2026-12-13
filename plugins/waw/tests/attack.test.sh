@@ -382,6 +382,13 @@ case_ledger_records() {
   attack --role review --max-bytes abc
   exit_is 2 "usage"
   ledger_rec '.status == "failed"'
+  # a ledger that cannot be written changes neither the answer nor the exit
+  local state=$AGENT_STATE_DIR
+  printf 'not a directory\n' >"$TEST_ROOT/no-state"
+  AGENT_STATE_DIR=$TEST_ROOT/no-state attack --role review
+  exit_is 0 "unwritable ledger"
+  in_order 'provider: opencode:go/kimi' 'coverage: full' "$FINDING"
+  assert_eq "$AGENT_STATE_DIR" "$state" "state dir kept"
 }
 
 cases="duplicate_providers bad_timing valid_no_note failover_on_no_progress progress_keeps_provider

@@ -843,17 +843,19 @@ ledger_task() {
 
 # attempt <provider> <result> <seconds>: one line of the providers tried.
 attempt() {
-  printf '%s\t%s\t%s\t%s\n' "$1" "$(model_of "$1")" "$(printf '%s' "$2" | tr '\t\n' '  ')" "$3" >>"$tmp/attempts"
+  { printf '%s\t%s\t%s\t%s\n' "$1" "$(model_of "$1")" "$(printf '%s' "$2" | tr '\t\n' '  ')" "$3" \
+    >>"$tmp/attempts"; } 2>/dev/null || true
 }
 
 # ledger_attack <answered|partial|failed> [<provider> <coverage>]: the record of this call.
-# Never fails the call: without jq, or when the ledger cannot be written, nothing is recorded.
+# Never fails the call or changes its output: without jq, or when the ledger cannot be written,
+# nothing is recorded (lib/ledger.sh warns on stderr, as for every ledger writer).
 ledger_attack() {
   command -v jq >/dev/null 2>&1 || return 0
   local p=${2:-} cov=${3:-} b=0 nb=0 m='' rec
   if [ -n "$p" ]; then
     m=$(model_of "$p")
-    [ "$role" = decide ] || read -r b nb < <(answer_rows)
+    [ "$role" = decide ] || read -r b nb < <(answer_rows) || true
   fi
   # shellcheck disable=SC2016 # a jq program
   rec=$(jq -nc --arg t "$(ledger_now)" --arg project "$(ledger_project "$PWD")" \
@@ -901,11 +903,11 @@ for p in $ORDER; do
       cat "$tmp/answer"
       case $role:$cov in
         review:partial* | security:partial*)
-          ledger_attack partial "$p" "$cov"
+          ledger_attack partial "$p" "$cov" || true
           exit 5
           ;;
       esac
-      ledger_attack answered "$p" "$cov"
+      ledger_attack answered "$p" "$cov" || true
       exit 0
     fi
     case $rc in
@@ -929,5 +931,5 @@ for p in $ORDER; do
   attempt "$p" "$why" "$(($(date +%s) - a_start))"
   printf 'skipped: %s (%s)\n' "$p" "$why"
 done
-ledger_attack failed
+ledger_attack failed || true
 die 4 "no provider answered with a valid answer ($ORDER)"

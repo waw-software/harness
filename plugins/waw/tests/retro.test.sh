@@ -397,9 +397,11 @@ case_cross_review() {
     att 2026-03-02T10:00:00+0000 a review answered codex \
       '{"findings":3,"blockers":2,"non_blockers":1,"attempts":[{"provider":"codex","result":"answered"}]}'
     att 2026-03-03T10:00:00+0000 b review partial opencode \
-      '{"findings":1,"blockers":0,"non_blockers":1,"attempts":[{"provider":"codex","result":"timed out after 600s"},{"provider":"opencode","result":"answered"}]}'
+      '{"coverage":"partial","findings":1,"blockers":0,"non_blockers":1,"attempts":[{"provider":"codex","result":"timed out after 600s"},{"provider":"opencode","result":"answered"}]}'
     att 2026-03-04T10:00:00+0000 b decide failed - \
-      '{"decisions":2,"attempts":[{"provider":"codex","result":"call failed: limit"}]}'
+      '{"decisions":2,"attempts":[{"provider":"codex","result":"call failed: limit"},{"provider":"gateway","result":"no key in the keychain item k"},{"provider":"claude","result":"not authorized"}]}'
+    # decide exits 0 on partial coverage: its status is answered
+    att 2026-03-04T11:00:00+0000 b decide answered codex '{"coverage":"partial","decisions":1,"attempts":[{"provider":"codex","result":"answered"}]}'
     att 2026-02-20T10:00:00+0000 c review answered codex '{"findings":9,"blockers":9,"non_blockers":0}'
     run_rec run 2026-03-02T12:00:00+0000 v1 verify-1 verifier m4 a \
       '{"status":"ok","seconds":60,"verdicts":[{"source":"review","severity":"blocker","verdict":"real"},{"source":"review","severity":"blocker","verdict":"not-real"},{"source":"review","severity":"non-blocker","verdict":"real"},{"source":"tester","severity":"none","verdict":"real"}]}'
@@ -414,7 +416,10 @@ case_cross_review() {
   has_line "$out" 'review | opencode:m 1 1 1 2.0 1 0 0 0 0/0' "partial after a fallback"
   has_line "$out" 'decide | none 1 0 0 2.0 - - 0 0 0/0' "no provider answered"
   has_line "$out" 'security | ? 0 0 0 0.0 0 0 1 0 0/1' "a verdict without its call"
+  has_line "$out" 'decide | codex:m 1 1 0 2.0 - - 0 0 0/0' "a partial decide"
   has_line "$out" ' codex: 2 (call failed 1, timed out 1)' "skipped providers"
+  has_line "$out" ' gateway: 1 (no key 1)' "a missing key"
+  has_line "$out" ' claude: 1 (not authorized 1)' "not authorized"
   out=$(bash "$RETRO" --ledger "$l" --all --since 2026-03-01 --until 2026-03-31 --task b | tr -s ' ')
   no_row "$out" 'review | codex' "--task"
   out=$(march)

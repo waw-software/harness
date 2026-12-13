@@ -28,7 +28,8 @@
 # BLOCKED, worker cost), the cross-review calls of attack.sh, the commander's stages, and
 # the total cost.
 # Cross-review: one row per role (review, security, decide) and the provider:model that
-# answered (none: no provider answered): calls, partial coverage, fallbacks (answered after a
+# answered (none: no provider answered): calls, partial coverage (decide too, which exits 0
+# on it), fallbacks (answered after a
 # provider was skipped), minutes, findings, blockers, and the verdicts of verifier runs on
 # them: judged, real, real blockers of the judged blockers. A verdict belongs to the last
 # answered call of its project, task and role (its source) before the verifier's run ended
@@ -128,7 +129,11 @@ PROGRAM='
     elif test("^no first output") then "no first output"
     elif test("^invalid answer") then "invalid answer"
     elif test("^call failed") then "call failed"
-    else "unavailable" end;
+    elif test("^not installed") then "not installed"
+    elif test("^not authorized") then "not authorized"
+    elif test("^not configured") then "not configured"
+    elif test("^no key") then "no key"
+    else "other" end;
   def smoke: (.project // "") | test("^agentic-smoke\\.");
   def qcauses: ["needs a file outside its slice", "brief or plan contradicts the code",
     "checks red before the slice", "other"];
@@ -275,7 +280,7 @@ PROGRAM='
         | [$verdicts[] | select(.role == $role and .who == $who)] as $j
         | [$j[] | select(.severity == "blocker")] as $jb
         | ["attack", ("\($role) | \($who)" | clean), ($c | length),
-           ([$c[] | select(.status == "partial")] | length),
+           ([$c[] | select(.coverage == "partial")] | length),
            ([$c[] | select(.status != "failed" and ((.attempts // []) | length) > 1)] | length),
            ([$c[].seconds // 0] | total / 60 | fixed1),
            (if $role == "decide" then "-" else [$c[].findings // 0] | total end),
