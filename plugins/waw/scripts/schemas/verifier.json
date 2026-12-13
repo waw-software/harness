@@ -8,10 +8,11 @@
       "description": "one per reviewer finding, security finding and tester bug, in the order of the inputs",
       "items": {
         "type": "object",
-        "required": ["id", "source", "finding", "location", "verdict", "criterion", "evidence", "action"],
+        "required": ["id", "source", "severity", "finding", "location", "verdict", "criterion", "evidence", "action"],
         "properties": {
           "id": { "type": "string", "description": "R1, R2 ... review; S1 ... security; T1 ... tester bug; C1 ... CI or PR review comment" },
           "source": { "type": "string", "enum": ["review", "security", "tester", "pr-review"] },
+          "severity": { "type": "string", "enum": ["blocker", "non-blocker", "none"], "description": "the first cell of the finding's row in the review or security output; none for a tester bug or a PR comment" },
           "finding": { "type": "string", "description": "the finding in one line, in your words" },
           "location": { "type": "string", "description": "file:line (or file:start-end) that decides the verdict" },
           "verdict": { "type": "string", "enum": ["real", "not-real", "unsure"] },

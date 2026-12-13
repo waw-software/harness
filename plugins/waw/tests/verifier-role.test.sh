@@ -12,6 +12,9 @@ case_schema() {
     "$SCHEMA" >/dev/null || fail "schemas/verifier.json: wrong required fields"
   jq -e '.properties.verdicts.items.properties.verdict.enum == ["real","not-real","unsure"]' \
     "$SCHEMA" >/dev/null || fail "schemas/verifier.json: wrong verdict enum"
+  jq -e '.properties.verdicts.items | (.required | index("severity")) != null
+      and .properties.severity.enum == ["blocker","non-blocker","none"]' \
+    "$SCHEMA" >/dev/null || fail "schemas/verifier.json: no required severity of a verdict"
 }
 
 case_schema_strict_ok() {

@@ -61,6 +61,14 @@
 # Then, for the answer: "provider: <name>[:<model>]", "note: <name>: <text>" lines (the
 # adapter's notes), "coverage: full|tools|partial[ (<reason>)]", then the answer: the
 # findings table or "No findings."; for decide the decisions table.
+# Ledger (lib/ledger.sh, read by retro.sh): one record per call that got to the providers,
+# also one that no provider answered; none for exit 2 or 3, or when interrupted:
+#   {v:1, kind:"attack", t, project, task (the <slug> of a .ship/<slug>/ path of --task, else
+#   of --question; else null), role, status (answered | partial | failed), provider, model,
+#   coverage (full | tools | partial; null when failed), seconds, attempts [{provider, model,
+#   result (answered, or the skipped reason), seconds}], commander_session}, and for review
+#   and security when answered: findings, blockers, non_blockers (the rows of the answer); for
+#   decide: decisions (the number of question ids).
 # Exit: 0 answered, 2 usage, 3 config, 4 no provider gave a valid answer, 5 role review or
 # security answered with partial coverage (the whole output is printed; decide never exits 5).
 set -euo pipefail
@@ -152,6 +160,14 @@ parse_config() {
       *)
         case $key in
           DELIVER_*) ;; # deliver.sh's keys
+          # agent.sh's keys that this script does not use
+          AGENT_WORKER_ENV | AGENT_VERIFIER_MODEL | AGENT_VERIFIER_ROUTE) ;;
+          AGENT_INVESTIGATOR_* | AGENT_DEVELOPER_* | AGENT_REVIEWER_* | AGENT_TESTER_* | AGENT_VERIFIER_*)
+            case $key in
+              *_FALLBACK_ROUTE | *_FALLBACK_MODEL | *_EFFORT) ;;
+              *) printf 'attack.sh: config line %s: unknown key %s ignored\n' "$n" "$key" >&2 ;;
+            esac
+            ;;
           AGENT_*) printf 'attack.sh: config line %s: unknown key %s ignored\n' "$n" "$key" >&2 ;;
           *_DECIDE_MODEL | *_MODEL) MODEL_KEYS="${MODEL_KEYS}${key}"$'\t'"${val}"$'\n' ;;
           *) printf 'attack.sh: config line %s: unknown key %s ignored\n' "$n" "$key" >&2 ;;
@@ -791,6 +807,76 @@ keep_invalid() {
     cp "$tmp/answer" "$f" && (umask 077 && set -C && cat "$tmp/err" >"$f.err") && printf '%s' "$f"
 }
 
+# ------------------------------------------------------------------ the ledger
+
+# shellcheck source=lib/ledger.sh
+. "$HERE/lib/ledger.sh"
+L_STARTED=$(date +%s)
+: >"$tmp/attempts"
+
+# answer_rows: "<blockers> <non-blockers>": the finding rows of the answer, read as
+# valid_answer reads them.
+answer_rows() {
+  # shellcheck disable=SC2016 # the backtick is part of the awk program
+  LC_ALL=C awk '
+    function cell(i) { x = (i <= n) ? c[i] : ""; gsub(/[`*]/, "", x); gsub(/^[[:space:]]+/, "", x)
+      gsub(/[[:space:]]+$/, "", x); return tolower(x) }
+    /^[[:space:]]*\|/ {
+      line = $0; sub(/^[[:space:]]*\|/, "", line); sub(/\|[[:space:]]*$/, "", line)
+      n = split(line, c, "|")
+      if (n >= 4 && cell(1) == "blocker") b++
+      if (n >= 4 && cell(1) == "non-blocker") nb++
+    }
+    END { print b + 0, nb + 0 }' "$tmp/answer"
+}
+
+# ledger_task: the <slug> of a .ship/<slug>/ path of --task, else of --question.
+ledger_task() {
+  local f
+  for f in "$task_file" "$question_file"; do
+    if [[ $f =~ (^|/)\.ship/([^/]+)/ ]]; then
+      printf '%s' "${BASH_REMATCH[2]}"
+      return 0
+    fi
+  done
+}
+
+# attempt <provider> <result> <seconds>: one line of the providers tried.
+attempt() {
+  { printf '%s\t%s\t%s\t%s\n' "$1" "$(model_of "$1")" "$(printf '%s' "$2" | tr '\t\n' '  ')" "$3" \
+    >>"$tmp/attempts"; } 2>/dev/null || true
+}
+
+# ledger_attack <answered|partial|failed> [<provider> <coverage>]: the record of this call.
+# Never fails the call or changes its output: without jq, or when the ledger cannot be written,
+# nothing is recorded (lib/ledger.sh warns on stderr, as for every ledger writer).
+ledger_attack() {
+  command -v jq >/dev/null 2>&1 || return 0
+  local p=${2:-} cov=${3:-} b=0 nb=0 m='' rec
+  if [ -n "$p" ]; then
+    m=$(model_of "$p")
+    [ "$role" = decide ] || read -r b nb < <(answer_rows) || true
+  fi
+  # shellcheck disable=SC2016 # a jq program
+  rec=$(jq -nc --arg t "$(ledger_now)" --arg project "$(ledger_project "$PWD")" \
+    --arg task "$(ledger_task)" --arg role "$role" --arg status "$1" --arg p "$p" --arg m "$m" \
+    --arg cov "${cov%% *}" --arg secs "$(($(date +%s) - L_STARTED))" --arg b "$b" --arg nb "$nb" \
+    --arg ids "$want_ids" --arg commander "${CLAUDE_CODE_SESSION_ID:-}" \
+    --rawfile attempts "$tmp/attempts" '
+    def opt: if . == "" then null else . end;
+    {v: 1, kind: "attack", t: $t, project: $project, task: ($task | opt), role: $role,
+     status: $status, provider: ($p | opt), model: ($m | opt), coverage: ($cov | opt),
+     seconds: ($secs | tonumber),
+     attempts: [$attempts | split("\n")[] | select(. != "") | split("\t")
+       | {provider: .[0], model: (.[1] | opt), result: .[2], seconds: (.[3] | tonumber)}],
+     commander_session: ($commander | opt)}
+    + if $role == "decide" then {decisions: ($ids | split(" ") | map(select(. != "")) | length)}
+      elif $p == "" then {}
+      else {findings: (($b | tonumber) + ($nb | tonumber)), blockers: ($b | tonumber),
+            non_blockers: ($nb | tonumber)} end' 2>/dev/null) || return 0
+  ledger_append "$rec"
+}
+
 # The gateway's key from the macOS keychain, read once and only when the gateway is in the order.
 if [ -n "$CFG_GATEWAY_KEYCHAIN" ]; then
   case " $ORDER " in
@@ -803,17 +889,25 @@ fi
 
 for p in $ORDER; do
   why=$(unavailable "$p")
+  a_start=$(date +%s)
   if [ -z "$why" ]; then
     rc=0
     run_provider "$p" || rc=$?
     if [ "$rc" = 0 ] && valid_answer "$tmp/answer"; then
       m=$(model_of "$p")
       cov=$(coverage_of "$p")
+      attempt "$p" answered "$(($(date +%s) - a_start))"
       printf 'provider: %s%s\n' "$p" "${m:+:$m}"
       { grep '^note: ' "$tmp/err" || true; } | sed "s/^note: /note: $p: /"
       printf 'coverage: %s\n' "$cov"
       cat "$tmp/answer"
-      case $role:$cov in review:partial* | security:partial*) exit 5 ;; esac
+      case $role:$cov in
+        review:partial* | security:partial*)
+          ledger_attack partial "$p" "$cov" || true
+          exit 5
+          ;;
+      esac
+      ledger_attack answered "$p" "$cov" || true
       exit 0
     fi
     case $rc in
@@ -834,6 +928,8 @@ for p in $ORDER; do
     esac
     [ "$rc" = 0 ] || tail -n 5 "$tmp/err" >&2 || true
   fi
+  attempt "$p" "$why" "$(($(date +%s) - a_start))"
   printf 'skipped: %s (%s)\n' "$p" "$why"
 done
+ledger_attack failed || true
 die 4 "no provider answered with a valid answer ($ORDER)"

@@ -19,7 +19,8 @@ tester's report and its evidence.
   - `real`: the code does what the finding says, and it matters for the task or its users;
   - `not-real`: the code does not do that, or the case cannot happen; say what prevents it;
   - `unsure`: you could not settle it; say what would.
-  `location` is the `file:line` that decides it, and `evidence` what is there. A verdict
+  `severity` is the first cell of the finding's row (`blocker`, `non-blocker`), `none` for a
+  tester bug. `location` is the `file:line` that decides it, and `evidence` what is there. A verdict
   without a location you opened is not a verdict.
 - **Action** for a real one: `small-exact-fix` only when the fix is exact, in one file, at most
   ~20 lines and no new branch of logic (write the exact new text in `exact_fix`); otherwise

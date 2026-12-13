@@ -324,9 +324,77 @@ EOF
   assert_eq "$t" "$((600 + 6 * bytes / 1000))" "deadline of a $bytes byte input"
 }
 
+case_agent_keys_are_known() {
+  reset_case
+  set_config opencode
+  printf '%s\n' 'AGENT_DEVELOPER_FALLBACK_ROUTE="anthropic"' 'AGENT_REVIEWER_FALLBACK_MODEL="sonnet"' \
+    'AGENT_REVIEWER_EFFORT="high"' 'AGENT_VERIFIER_MODEL="m"' 'AGENT_VERIFIER_ROUTE="r"' \
+    'AGENT_WORKER_ENV="X"' >>"$WAW_CONFIG"
+  rc=0
+  out=$(bash "$ATTACK" --check-config 2>"$TEST_ROOT/err") || rc=$?
+  err=$(cat "$TEST_ROOT/err")
+  exit_is 0 "agent keys"
+  case $err in *"unknown key"*) fail "agent.sh keys warned: $err" ;; esac
+  printf 'AGENT_DEVELOPER_COLOUR="x"\n' >>"$WAW_CONFIG"
+  out=$(bash "$ATTACK" --check-config 2>&1) || true
+  assert_contains "$out" 'unknown key AGENT_DEVELOPER_COLOUR ignored' "a key no script knows"
+}
+
+# ledger_rec <jq condition>: the last ledger record satisfies it
+ledger_rec() {
+  jq -se --arg c "$1" 'last | .kind == "attack"' "$AGENT_STATE_DIR/ledger.jsonl" >/dev/null ||
+    fail "no attack record last in the ledger"
+  [ "$(jq -s "last | $1" "$AGENT_STATE_DIR/ledger.jsonl")" = true ] ||
+    fail "attack record does not satisfy: $1 -- $(tail -n 1 "$AGENT_STATE_DIR/ledger.jsonl")"
+}
+
+case_ledger_records() {
+  reset_case
+  set_config "fast opencode"
+  mkdir -p "$TEST_ROOT/.ship/my-task"
+  printf 'the task\n' >"$TEST_ROOT/.ship/my-task/task.md"
+  export FAKE_CLAUDE_PRINT_MODE=error
+  attack --role review --task "$TEST_ROOT/.ship/my-task/task.md"
+  exit_is 0 "answered after a fallback"
+  ledger_rec '.v == 1 and .role == "review" and .status == "answered" and .task == "my-task"
+    and .project == "repo" and .provider == "opencode" and .model == "go/kimi"
+    and .coverage == "full" and .findings == 1 and .blockers == 1 and .non_blockers == 0
+    and (.seconds | type) == "number" and (.attempts | length) == 2
+    and .attempts[0].provider == "fast" and .attempts[0].model == "fast-model"
+    and (.attempts[0].result | startswith("call failed"))
+    and .attempts[1] == {provider: "opencode", model: "go/kimi", result: "answered",
+      seconds: .attempts[1].seconds}'
+  unset FAKE_CLAUDE_PRINT_MODE
+  reset_case 2000
+  set_config opencode
+  attack --role security --max-bytes 300
+  exit_is 5 "partial"
+  ledger_rec '.role == "security" and .status == "partial" and .coverage == "partial"
+    and .task == null'
+  reset_case
+  set_config opencode
+  export FAKE_OPENCODE_MODE=fail
+  attack --role review
+  exit_is 4 "no answer"
+  ledger_rec '.status == "failed" and .provider == null and .coverage == null
+    and (has("findings") | not) and (.attempts | length) == 1'
+  unset FAKE_OPENCODE_MODE
+  attack --role review --max-bytes abc
+  exit_is 2 "usage"
+  ledger_rec '.status == "failed"'
+  # a ledger that cannot be written changes neither the answer nor the exit
+  local state=$AGENT_STATE_DIR
+  printf 'not a directory\n' >"$TEST_ROOT/no-state"
+  AGENT_STATE_DIR=$TEST_ROOT/no-state attack --role review
+  exit_is 0 "unwritable ledger"
+  in_order 'provider: opencode:go/kimi' 'coverage: full' "$FINDING"
+  assert_eq "$AGENT_STATE_DIR" "$state" "state dir kept"
+}
+
 cases="duplicate_providers bad_timing valid_no_note failover_on_no_progress progress_keeps_provider
 stubborn_child_killed invalid_concurrent keep_dir_default partial_review_exits_5
-decide_capped_doc note_shown timeout_scaled deliver_key_is_known"
+decide_capped_doc note_shown timeout_scaled deliver_key_is_known agent_keys_are_known
+ledger_records"
 for c in $cases; do
   printf 'case %s\n' "$c"
   "case_$c"

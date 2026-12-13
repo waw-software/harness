@@ -194,6 +194,22 @@ case_concurrent_runs_and_marks() {
     10 "stage records"
 }
 
+# A verifier's run record carries its verdicts, for retro.sh.
+case_verifier_verdicts() {
+  cat >"$TEST_ROOT/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+trap 'exit 143' TERM INT
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"usage":{"input_tokens":10,"output_tokens":5},"total_cost_usd":0,"structured_output":{"summary":"x","verdicts":[{"id":"R1","source":"review","severity":"blocker","finding":"f","location":"a:1","verdict":"real","criterion":"none","evidence":"e","action":"fix-brief"},{"id":"T1","source":"tester","severity":"none","finding":"g","location":"b:2","verdict":"not-real","criterion":"none","evidence":"e","action":"decline"}],"criteria":[],"fix_briefs":[],"files_written":[],"open_questions":[]}}'
+EOF
+  bash "$AGENT" run --role verifier --brief "$ROOT/brief.md" --out "$OUT" --cwd "$REPO" \
+    --name ver-v --quiet >"$ROOT/ver-v.log" 2>"$ROOT/ver-v.err" || fail "ver-v: $(cat "$ROOT/ver-v.err")"
+  cp "$TESTS_DIR/fixtures/fake-claude-usage.sh" "$TEST_ROOT/bin/claude"
+  assert_record run ver-v '.role == "verifier" and .verdicts == [
+    {source: "review", severity: "blocker", verdict: "real", action: "fix-brief"},
+    {source: "tester", severity: "none", verdict: "not-real", action: "decline"}]'
+  assert_record run inv-r 'has("verdicts") | not'
+}
+
 case_run_records
 case_resume_not_cumulative
 case_three_resumes
@@ -203,3 +219,4 @@ case_alias_priced_from_stream
 case_tiers_per_segment
 case_steered_segment_from_answers
 case_concurrent_runs_and_marks
+case_verifier_verdicts
