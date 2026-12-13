@@ -25,7 +25,14 @@
 # (read from the event text), the most frequent BLOCKED texts (without the
 # "PreToolUse:<tool> hook error: [<hook>]: " prefix, cut at 100 characters), without a
 # project filter one row per project (runs, slices, fix runs per slice, QUESTION, FAILING,
-# BLOCKED, worker cost), the commander's stages, and the total cost.
+# BLOCKED, worker cost), the cross-review calls of attack.sh, the commander's stages, and
+# the total cost.
+# Cross-review: one row per role (review, security, decide) and the provider:model that
+# answered (none: no provider answered): calls, partial coverage, fallbacks (answered after a
+# provider was skipped), minutes, findings, blockers, and the verdicts of verifier runs on
+# them: judged, real, real blockers of the judged blockers. A verdict belongs to the last
+# answered call of its project, task and role (its source) before the verifier's run ended
+# (?: none). Then the skipped providers by reason. Their cost is not in the total.
 # The records of smoke.sh (project agentic-smoke.<suffix>) are not in the runs, slices,
 # events or worker costs; without a project filter a last line counts its runs. They still
 # count as records of the session that started them.
@@ -114,6 +121,14 @@ PROGRAM='
   def in_period: .t[0:10] >= $since and .t[0:10] <= $until;
   def selected: ($project == "" or .project == $project) and ($task == "" or .task == $task);
   def is_fix: (.name // "") | test("-fix[0-9]+$");
+  def who: if .provider == null then "none"
+    else .provider + (if (.model // "") == "" then "" else ":" + .model end) end;
+  def skip_reason:
+    if test("^timed out") then "timed out"
+    elif test("^no first output") then "no first output"
+    elif test("^invalid answer") then "invalid answer"
+    elif test("^call failed") then "call failed"
+    else "unavailable" end;
   def smoke: (.project // "") | test("^agentic-smoke\\.");
   def qcauses: ["needs a file outside its slice", "brief or plan contradicts the code",
     "checks red before the slice", "other"];
@@ -162,6 +177,15 @@ PROGRAM='
   | [$found[] | select(smoke | not)] as $runs
   | ([$found[] | select(smoke)] | length) as $smoke_runs
   | [$all[] | select(.kind == "event" and in_period and selected and (smoke | not))] as $events
+  | [$all[] | select(.kind == "attack" and in_period and selected and (smoke | not))] as $attacks
+  | [$all[] | select(.kind == "attack" and .status != "failed")] as $answered
+  | [$runs[] | select(.role == "verifier") | . as $v | (.verdicts // [])[] | objects
+      | select(.source == "review" or .source == "security") | . as $d
+      | ([$answered[] | select(.project == $v.project and .task == $v.task
+            and .role == $d.source and (.t | epoch) <= ($v.t | epoch))]
+         | sort_by(.t | epoch) | last) as $a
+      | {role: $d.source, who: (if $a == null then "?" else ($a | who) end),
+         severity: $d.severity, verdict: $d.verdict}] as $verdicts
 
   # stages: over all marks of a session, filtered only afterwards, so that a stage ends at
   # the next stage mark whatever its task or day is
@@ -240,6 +264,35 @@ PROGRAM='
      | group_by(.) | map({text: .[0], n: length}) | sort_by([-.n, .text]) | .[0:5]
      | if length == 0 then empty
        else ["text", "most frequent BLOCKED:"], (.[] | ["text", "  \(.n)x \(.text)"]) end),
+    ["text", ""],
+    ["text", "cross-review (attack.sh)"],
+    (if ($attacks | length) == 0 and ($verdicts | length) == 0 then ["text", "no calls"]
+     else
+       ["attack", "ROLE | PROVIDER:MODEL", "CALLS", "PARTIAL", "FALLBACK", "MINUTES", "FINDINGS",
+        "BLOCKERS", "JUDGED", "REAL", "REAL-BLOCKERS"],
+       ([($attacks[] | [.role, who]), ($verdicts[] | [.role, .who])] | unique[] as [$role, $who]
+        | [$attacks[] | select(.role == $role and who == $who)] as $c
+        | [$verdicts[] | select(.role == $role and .who == $who)] as $j
+        | [$j[] | select(.severity == "blocker")] as $jb
+        | ["attack", ("\($role) | \($who)" | clean), ($c | length),
+           ([$c[] | select(.status == "partial")] | length),
+           ([$c[] | select(.status != "failed" and ((.attempts // []) | length) > 1)] | length),
+           ([$c[].seconds // 0] | total / 60 | fixed1),
+           (if $role == "decide" then "-" else [$c[].findings // 0] | total end),
+           (if $role == "decide" then "-" else [$c[].blockers // 0] | total end),
+           ($j | length),
+           ([$j[] | select(.verdict == "real")] | length),
+           "\([$jb[] | select(.verdict == "real")] | length)/\($jb | length)"]),
+       ([$attacks[].attempts // [] | .[] | select(.result != "answered")
+          | {provider: (.provider | clean), reason: (.result | tostring | skip_reason)}]
+        | group_by(.provider)
+        | if length == 0 then empty
+          else ["text", "skipped providers:"],
+            (.[] | ["text", "  \(.[0].provider): \(length) (" +
+              (group_by(.reason) | map("\(.[0].reason) \(length)") | join(", ")) + ")"])
+          end),
+       ["text", "Verdicts come from verifier runs; findings the commander triaged alone are not judged."]
+     end),
     (if $project != "" then empty
      else
        ["text", ""],
@@ -290,6 +343,11 @@ awk 1 "${files[@]}" |
       run)
         IFS=$'\t' read -r a b c d e f g h i j < <(printf '%s\n' "$rest")
         printf '%-40s %5s %6s %11s %4s %6s %6s %8s %9s %15s\n' \
+          "$a" "$b" "$c" "$d" "$e" "$f" "$g" "$h" "$i" "$j"
+        ;;
+      attack)
+        IFS=$'\t' read -r a b c d e f g h i j < <(printf '%s\n' "$rest")
+        printf '%-40s %5s %7s %8s %8s %8s %8s %6s %5s %13s\n' \
           "$a" "$b" "$c" "$d" "$e" "$f" "$g" "$h" "$i" "$j"
         ;;
       project)

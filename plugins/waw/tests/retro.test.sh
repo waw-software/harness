@@ -383,6 +383,44 @@ case_projects_march() {
   has_line "$(march)" 'proj 5 2 0.5 1 0 2 $3.75' "project row"
 }
 
+# attack.sh's calls and the verifier's verdicts on them, from a ledger of their own
+case_cross_review() {
+  local l=$FX/cross/ledger.jsonl out
+  mkdir -p "$FX/cross"
+  att() { # att <t> <task> <role> <status> <provider|-> <further fields>
+    jq -nc --arg t "$1" --arg task "$2" --arg role "$3" --arg s "$4" --arg p "$5" --argjson more "$6" \
+      '{v: 1, kind: "attack", t: $t, project: "proj", task: $task, role: $role, status: $s,
+        provider: (if $p == "-" then null else $p end), model: (if $p == "-" then null else "m" end),
+        seconds: 120} + $more'
+  }
+  {
+    att 2026-03-02T10:00:00+0000 a review answered codex \
+      '{"findings":3,"blockers":2,"non_blockers":1,"attempts":[{"provider":"codex","result":"answered"}]}'
+    att 2026-03-03T10:00:00+0000 b review partial opencode \
+      '{"findings":1,"blockers":0,"non_blockers":1,"attempts":[{"provider":"codex","result":"timed out after 600s"},{"provider":"opencode","result":"answered"}]}'
+    att 2026-03-04T10:00:00+0000 b decide failed - \
+      '{"decisions":2,"attempts":[{"provider":"codex","result":"call failed: limit"}]}'
+    att 2026-02-20T10:00:00+0000 c review answered codex '{"findings":9,"blockers":9,"non_blockers":0}'
+    run_rec run 2026-03-02T12:00:00+0000 v1 verify-1 verifier m4 a \
+      '{"status":"ok","seconds":60,"verdicts":[{"source":"review","severity":"blocker","verdict":"real"},{"source":"review","severity":"blocker","verdict":"not-real"},{"source":"review","severity":"non-blocker","verdict":"real"},{"source":"tester","severity":"none","verdict":"real"}]}'
+    # a verdict with no call before it
+    run_rec run 2026-03-05T12:00:00+0000 v2 verify-1 verifier m4 d \
+      '{"status":"ok","seconds":60,"verdicts":[{"source":"security","severity":"blocker","verdict":"unsure"}]}'
+  } >"$l"
+  out=$(bash "$RETRO" --ledger "$l" --all --since 2026-03-01 --until 2026-03-31 | tr -s ' ') ||
+    fail "retro failed"
+  has_line "$out" 'ROLE | PROVIDER:MODEL CALLS PARTIAL FALLBACK MINUTES FINDINGS BLOCKERS JUDGED REAL REAL-BLOCKERS' "cross-review header"
+  has_line "$out" 'review | codex:m 1 0 0 2.0 3 2 3 2 1/2' "codex row, the call before the period not in it"
+  has_line "$out" 'review | opencode:m 1 1 1 2.0 1 0 0 0 0/0' "partial after a fallback"
+  has_line "$out" 'decide | none 1 0 0 2.0 - - 0 0 0/0' "no provider answered"
+  has_line "$out" 'security | ? 0 0 0 0.0 0 0 1 0 0/1' "a verdict without its call"
+  has_line "$out" ' codex: 2 (call failed 1, timed out 1)' "skipped providers"
+  out=$(bash "$RETRO" --ledger "$l" --all --since 2026-03-01 --until 2026-03-31 --task b | tr -s ' ')
+  no_row "$out" 'review | codex' "--task"
+  out=$(march)
+  has_line "$out" 'no calls' "a ledger without calls"
+}
+
 case_period
 case_fix_per_slice
 case_fix_distribution
@@ -405,4 +443,5 @@ case_blocked_prefix_stripped
 case_project_from_dir
 case_project_from_repo_root
 case_project_and_all_usage
-printf 'retro.test.sh: all twenty-two cases passed\n'
+case_cross_review
+printf 'retro.test.sh: all twenty-three cases passed\n'

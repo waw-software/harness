@@ -44,7 +44,8 @@
 #                             stop ended before its result, from its answers. A run ended by
 #                             INT or TERM: status interrupted. cost_incomplete: a segment gave
 #                             neither (its tokens are unknown), or the run was interrupted;
-#                             never for sub.
+#                             never for sub. A verifier's run also has verdicts: one
+#                             {source, severity, verdict, action} per verdict of its report.
 #       While the worker runs, prints one line per step it takes ("[name 1m05s] Bash pnpm
 #       test", "[name 1m20s] says: ...") and each event ("[name] !! QUESTION ..."), unless
 #       --quiet; at the end, always one last line:
@@ -761,6 +762,12 @@ ledger_run_end() {
     . + {status: $s, end: $end, seconds: ($secs | tonumber), steers: $seg, segments: ($seg + 1),
          cost_incomplete: (.cost_basis != "sub" and ($incomplete == "true" or (.unpriced // 0) > 0))}
     | del(.unpriced)') || more=''
+  # a verifier's verdicts, for retro.sh: what the review and the tests found that was real
+  # (not when interrupted: the report there may be an earlier run's)
+  if [ -n "$more" ] && [ "$role" = verifier ] && [ "$1" != interrupted ] && [ -f "$result" ]; then
+    more=$(jq -c --slurpfile r "$result" '. + {verdicts: [($r[0].verdicts // [])[] | objects
+        | {source, severity, verdict, action}]}' <<<"$more" 2>/dev/null) || true
+  fi
   ledger_run run "$more"
 }
 
